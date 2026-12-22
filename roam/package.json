@@ -1,6 +1,6 @@
 {
   "name": "@tavon-ai/pi-remote-session-roam",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "peerDependencies": { "@earendil-works/pi-roam": "1.10.0 || 1.11.0" },
   "devDependencies": { "@earendil-works/pi-roam": "1.11.0" },

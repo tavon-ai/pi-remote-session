@@ -1,5 +1,5 @@
-// The Chord wire contract for appending a local turn to a native Roam session.
-import { arr, bool, int, lit, method, obj, oneOf, opt, Session, SessionId, str, type Static, union } from "@earendil-works/pi-roam/v1";
+// The Chord wire contract for resuming a native Roam session and appending local turns.
+import { arr, bool, int, lit, method, obj, oneOf, opt, Session, SessionId, str, type Static, union, unknown } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { EntryId } from "@earendil-works/pi-roam/v1/worker";
 
@@ -26,14 +26,17 @@ const appendResult = union([
 ]);
 
 export const RemoteSession = remoteSessionPlugin.remote("writer", {
-	version: 2,
+	version: 3,
 	params: { session: SessionId, conversation: ConversationKey },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
 	methods: {
 		begin: method(),
+		history: method(obj({}), obj({ last: opt(entryId), messages: arr(obj({ entry: opt(entryId), message: unknown() })) })),
+		resume: method(obj({ last: opt(entryId) })),
+		check: method(),
 		append: method(obj({ entries: arr(entry, { min: 1, max: 256 }) }), appendResult),
 		finish: method(),
 	},
-	ticks: { configure: { gives: ["begin", "append", "finish"] } },
+	ticks: { configure: { gives: ["begin", "history", "resume", "check", "append", "finish"] } },
 });

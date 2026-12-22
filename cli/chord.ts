@@ -2,33 +2,39 @@
 import { createConnection } from "node:net";
 import { createHost, webSocketLink } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import { checkValue, type Ctx, PI_WORKSPACE, type PiRoamPrincipal, PublicBase, sessionOf, until, withTicks, Workspace, WorkspaceId } from "@earendil-works/pi-roam/v1";
-import type { ConversationView } from "@earendil-works/pi-roam/v1/worker";
+import { checkValue, type Ctx, PI_WORKSPACE, type PiRoamPrincipal, PublicBase, RolePlaces, type SessionId, sessionOf, until, withTicks, Workspace, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { ContextView, ConversationView, EntryId } from "@earendil-works/pi-roam/v1/worker";
 import { AgentConversation, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import WebSocket from "ws";
 import { type LocalEntry, RemoteSession } from "../roam/contract.ts";
 
-export type Options = { url: string; socketPath?: string; host: string; token: string; project: string; name: string };
+export type Options = { url: string; socketPath?: string; host: string; token: string };
+type Target = { kind: "new"; project: string; name: string } | { kind: "resume"; session: SessionId };
 
-export async function connect(options: Options) {
-	const url = new URL("/chord", options.url);
-	url.protocol = "ws:";
-	const socketPath = options.socketPath;
-	const socket = new WebSocket(url, {
-		headers: { host: options.host, authorization: `Bearer ${options.token}` },
-		handshakeTimeout: 10_000,
-		createConnection: socketPath === undefined ? undefined : () => createConnection({ path: socketPath }),
-	});
-	const host = createHost<PiRoamPrincipal>({ onError: (error) => console.error(`Roam link: ${String(error)}`) });
-	const ctx = deadline();
+export async function listSessions(options: Options, signal: AbortSignal) {
+	const ctx = withAbortSignal(AbortSignal.any([signal, AbortSignal.timeout(30_000)]), BACKGROUND_CONTEXT);
+	const { host, close } = await openHost(options, ctx);
 	try {
-		host.connect(webSocketLink(socket), { principal: { kind: "server" } }, BACKGROUND_CONTEXT);
-		await host.load([], ctx);
-		const workspace = projectOf(options.project);
-		const session = await host.root(async (context) => {
-			const place = withTicks(await context.get(Workspace, { workspace }), "make");
+		return await host.root(async (context) => {
+			// Use the same access-filtered list as Roam's Open search, without starting session workers.
+			const { list } = await context.get(RolePlaces, {
+				under: PI_WORKSPACE, kind: SessionWorkspace.name, containers: false, makes: "", activity: true,
+			});
+			return (await until(list, () => true, context)).rows;
+		}, ctx);
+	} finally {
+		await close();
+	}
+}
+
+export async function connect(options: Options, target: Target) {
+	const ctx = deadline();
+	const { host, close } = await openHost(options, ctx);
+	try {
+		const session = target.kind === "resume" ? target.session : await host.root(async (context) => {
+			const place = withTicks(await context.get(Workspace, { workspace: projectOf(target.project) }), "make");
 			if (place === undefined) throw new Error("You cannot create Roam sessions in this workspace");
-			const made = await place.makeWorkspace({ kind: SessionWorkspace.name, name: options.name, input: {} }, context);
+			const made = await place.makeWorkspace({ kind: SessionWorkspace.name, name: target.name, input: {} }, context);
 			return sessionOf(made.workspace);
 		}, ctx);
 		const requireWriter = async (context: Ctx<PiRoamPrincipal>) => {
@@ -36,9 +42,16 @@ export async function connect(options: Options) {
 			if (writer === undefined) throw new Error("You cannot write this Roam session");
 			return writer;
 		};
-		await host.root(async (context) => (await requireWriter(context)).begin(context), deadline());
+		if (target.kind === "new") await host.root(async (context) => (await requireWriter(context)).begin(context), deadline());
 		return {
 			session,
+			history: () => host.root(async (context) => {
+				const history = await (await requireWriter(context)).history({}, context);
+				// The pilot worker returns Durable's opaque model messages from its context view.
+				return { ...history, messages: history.messages as { entry?: EntryId; message: Exclude<ContextView["messages"][number], { role: "system" }> }[] };
+			}, deadline()),
+			resume: (last: EntryId | undefined) => host.root(async (context) => (await requireWriter(context)).resume({ last }, context), deadline()),
+			check: () => host.root(async (context) => (await requireWriter(context)).check(context), deadline()),
 			browserUrl: (signal: AbortSignal) => host.root(async (context) => {
 				const { base } = await context.get(PublicBase, {});
 				const publicBase = await until(base, () => true, context);
@@ -60,11 +73,31 @@ export async function connect(options: Options) {
 				}, context);
 			}, withAbortSignal(signal, BACKGROUND_CONTEXT)),
 			finish: () => host.root(async (context) => (await requireWriter(context)).finish(context), deadline()),
-			close: () => { socket.close(); return host.close(BACKGROUND_CONTEXT); },
+			close,
 		};
 	} catch (error) {
-		socket.close();
-		await host.close(BACKGROUND_CONTEXT);
+		await close();
+		throw error;
+	}
+}
+
+async function openHost(options: Options, ctx: ReturnType<typeof deadline>) {
+	const url = new URL("/chord", options.url);
+	url.protocol = "ws:";
+	const socketPath = options.socketPath;
+	const socket = new WebSocket(url, {
+		headers: { host: options.host, authorization: `Bearer ${options.token}` },
+		handshakeTimeout: 10_000,
+		createConnection: socketPath === undefined ? undefined : () => createConnection({ path: socketPath }),
+	});
+	const host = createHost<PiRoamPrincipal>({ onError: (error) => console.error(`Roam link: ${String(error)}`) });
+	const close = () => { socket.close(); return host.close(BACKGROUND_CONTEXT); };
+	try {
+		host.connect(webSocketLink(socket), { principal: { kind: "server" } }, BACKGROUND_CONTEXT);
+		await host.load([], ctx);
+		return { host, close };
+	} catch (error) {
+		await close();
 		throw error;
 	}
 }

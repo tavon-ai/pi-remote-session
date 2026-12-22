@@ -1,7 +1,7 @@
 // Append native entries without starting Roam generation or replaying historical tools.
 import { AssistantEntry, CompactionEntry, defineFacet, forbidden, invalid, type PiRoamPrincipal, ToolResultEntry, until } from "@earendil-works/pi-roam/v1";
 import { conversationId, inputDraft, type InputAuthor } from "@earendil-works/pi-roam/v1/harness";
-import { admitBySessionAccess, defineDoc, type EntryId, type JsonObject, LiveDoc, type Tx } from "@earendil-works/pi-roam/v1/worker";
+import { admitBySessionAccess, defineDoc, type EntryId, InboxDoc, type JsonObject, LiveDoc, type Tx } from "@earendil-works/pi-roam/v1/worker";
 import { SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { type LocalEntry, RemoteSession } from "./contract.ts";
 import { remoteSessionPlugin } from "./plugin.ts";
@@ -35,6 +35,48 @@ export default defineFacet((host) => {
 				}, ctx);
 				return null;
 			},
+			history: async (_args, ctx) => {
+				needPerson(ctx.principal);
+				const target = await needTarget(ctx);
+				const last = await target.commit((tx) => resumableTail(tx, target.id), ctx);
+				if (last === undefined) return { messages: [] };
+				const { head, entries, contributions, messages } = await target.context(ctx, { at: last });
+				// Compaction summaries stand before the retained range in Pi, even when Roam stored the marker later.
+				const source = new Map(contributions.flatMap((group, index) => {
+					const entry = entries[index]!;
+					return group.map((message) => [message, entry === head ? (head.head ?? head.id) : entry.id] as const);
+				}));
+				return {
+					last,
+					// Use the local system prompt. Durable may synthesize a missing tool result with no source entry.
+					messages: messages.flatMap((message) => message.role === "system" ? [] : [{ entry: source.get(message), message }]),
+				};
+			},
+			resume: async ({ last }, ctx) => {
+				const person = needPerson(ctx.principal);
+				const target = await needTarget(ctx);
+				await target.commit(async (tx) => {
+					if (await resumableTail(tx, target.id) !== last) throw forbidden("Roam history changed while loading; try again");
+					const state = await tx.doc(ImportOwner, target.id);
+					state.owner = person.person;
+					if (last === undefined) delete state.last;
+					else state.last = last;
+					delete state.finished;
+				}, ctx);
+				return null;
+			},
+			check: async (ctx) => {
+				const person = needPerson(ctx.principal);
+				const target = await needTarget(ctx);
+				await target.commit(async (tx) => {
+					const state = await needImport(tx, target.id, person.person);
+					if ((await tx.doc(LiveDoc, target.id)).run !== undefined || (await tx.doc(InboxDoc, target.id)).items.length > 0) {
+						throw forbidden("Roam has a running or queued turn");
+					}
+					if (await tx.latestEntryId(target.id) !== state.last) throw forbidden("Roam advanced the conversation");
+				}, ctx);
+				return null;
+			},
 			append: async ({ entries }, ctx) => {
 				const person = needPerson(ctx.principal);
 				const author = { kind: "person", person: person.person, name: person.name } as const;
@@ -62,6 +104,15 @@ export default defineFacet((host) => {
 function needPerson(principal: PiRoamPrincipal | undefined) {
 	if (principal?.kind !== "person") throw forbidden("Remote session writes require a person");
 	return principal;
+}
+
+async function resumableTail(tx: Tx, id: ReturnType<typeof conversationId>) {
+	const state = await tx.doc(ImportOwner, id);
+	if (state.owner !== undefined && state.finished !== true) throw forbidden("Another CLI import is still open");
+	if ((await tx.doc(LiveDoc, id)).run !== undefined || (await tx.doc(InboxDoc, id)).items.length > 0) {
+		throw forbidden("Roam has a running or queued turn");
+	}
+	return tx.latestEntryId(id);
 }
 
 async function needImport(tx: Tx, id: ReturnType<typeof conversationId>, person: string) {

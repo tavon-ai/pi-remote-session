@@ -31,10 +31,18 @@ Pi shows **View in Roam** with the full browser URL; type `/roam` to see it agai
 
 **Saved on Roam** means the transcript commit succeeded. Quit the terminal Pi before sending a prompt from Roam; you can then continue in that same session.
 
+## Resume a Roam session in the CLI
+
+Open a fresh `pi-remote-session` window connected to the same Roam server. Before sending a prompt, run `/roam-resume` to browse sessions across projects, most recently active first. Use the arrow keys to choose a session, Enter to open it, or Esc to cancel. To skip the picker, run `/roam-resume <session-id-or-url>` with the session's workspace ID or a link from **Copy link** or `/roam`. Run the CLI from the local directory where you want its tools to work; it does not switch directories to match Roam.
+
+Pi loads the conversation history Roam would use for its next turn, including any compaction summary, into memory. It does not replay old tools, load earlier compacted-away history, or create a local transcript. New turns use your local model and tools and save to the same Roam conversation.
+
+Update the [`tavon.remote-session` worker plugin](roam/README.md#install-the-worker-plugin) along with the CLI. Resume requires the conversation to be idle with no queued turns or open CLI import. Quit the old CLI cleanly before resuming; recovering an import left open after a crash is not supported.
+
 ## Pilot and open questions
 
 **Local execution cannot yet reserve the native Roam run queue.** If you send from the browser while the CLI is working, Roam can start a competing turn. The CLI stops its agent on a detected conflict and refuses to retry, but tools that already ran may have changed files.
 
 The main [Durable / Chord feature request](DURABLE-FEATURE-REQUEST.md) is to admit a turn through Durable’s existing queue, then let an external CLI execute it locally. Roam would expose that operation over Chord. A browser prompt could then wait behind the local turn instead of racing it. The open question is whether a supported delegation API already exists or Durable needs to add one.
 
-Each CLI launch starts a new session on its first prompt. Resuming in the CLI, reconnecting after an unconfirmed save, sign-in for invited collaborators, and image import are not supported. See [blockers and review notes](BLOCKERS.md).
+If you don't resume, the first prompt creates a new Roam session. Reconnecting after an unconfirmed save, sign-in for invited collaborators, and image import are not supported. See [blockers and review notes](BLOCKERS.md).

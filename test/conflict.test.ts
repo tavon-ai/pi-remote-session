@@ -91,7 +91,7 @@ it("stops the local agent on a browser turn and does not import the losing trans
 	assert.ok(!(await readdir(profile, { recursive: true })).some((path) => path.endsWith(".jsonl")));
 
 	// Exercise the commit fence without a watcher: even after the browser is idle, a delayed writer loses.
-	const stale = await connect({ url: `http://${addr}`, host: addr, token, project: "", name: "Delayed save" });
+	const stale = await connect({ url: `http://${addr}`, host: addr, token }, { kind: "new", project: "", name: "Delayed save" });
 	try {
 		await submit(stale.session);
 		assert.deepEqual(await stale.append([{ kind: "user", at: Date.now(), text: "Uncommitted local prompt" }]), {
