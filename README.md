@@ -25,7 +25,9 @@ pi-remote-session --ssh alice@roam.example.com
 
 To omit the flag in future launches, add `export PI_REMOTE_SSH=alice@roam.example.com` to your shell configuration. `--ssh` overrides it. There is no built-in hostname. You can launch several terminal sessions at once: each uses its own private SSH tunnel socket by default.
 
-Send a prompt to create the session. Pi shows **View in Roam** with the full browser URL; type `/roam` to see it again. Click the URL (your terminal may require a modifier key), or copy it if your terminal does not support hyperlinks. The link does not sign you in or grant access. If Roam has no public address (a configured hostname or Radius address), look for `CLI · <directory> · <timestamp>` in Roam’s session list instead. Use `--name` if you want a custom title.
+Send a prompt to create the session. Like sessions started in the Roam UI, it inherits the workspace’s sharing default (shared with people who already have access, unless the default is set to Private).
+
+Pi shows **View in Roam** with the full browser URL; type `/roam` to see it again. Click the URL (your terminal may require a modifier key), or copy it if your terminal does not support hyperlinks. The link does not sign you in or grant access. If Roam has no public address (a configured hostname or Radius address), look for `CLI · <directory> · <timestamp>` in Roam’s session list instead. Use `--name` if you want a custom title.
 
 **Saved on Roam** means the transcript commit succeeded. Quit the terminal Pi before sending a prompt from Roam; you can then continue in that same session.
 

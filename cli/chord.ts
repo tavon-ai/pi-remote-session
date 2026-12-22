@@ -28,7 +28,7 @@ export async function connect(options: Options) {
 		const session = await host.root(async (context) => {
 			const place = withTicks(await context.get(Workspace, { workspace }), "make");
 			if (place === undefined) throw new Error("You cannot create Roam sessions in this workspace");
-			const made = await place.makeWorkspace({ kind: SessionWorkspace.name, name: options.name, input: { shared: false } }, context);
+			const made = await place.makeWorkspace({ kind: SessionWorkspace.name, name: options.name, input: {} }, context);
 			return sessionOf(made.workspace);
 		}, ctx);
 		const requireWriter = async (context: Ctx<PiRoamPrincipal>) => {

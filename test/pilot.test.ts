@@ -8,7 +8,8 @@ import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, sessionOf, until, withAbortSignal, withTicks, Workspace } from "@earendil-works/pi-roam/v1";
-import { AgentConversation, AgentKind, ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
+import { OneThing } from "@earendil-works/pi-roam/v1/server";
+import { AgentConversation, AgentKind, ROOT_MAIN, SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, owner, TEST_MODEL_PROVIDER, testModelProvider, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/worker";
 
@@ -53,7 +54,12 @@ it("runs the local tool in stock Pi and commits the result to a native Roam sess
 		const root = await ctx.get(Workspace, { workspace: PI_WORKSPACE });
 		const children = await until(root.children, (list) => list.rows.some(({ name }) => name === title), within("CLI-created session", ctx));
 		assert.ok(!children.rows.some(({ name }) => name === idleTitle));
-		const session = sessionOf(children.rows.find(({ name }) => name === title)!.workspace);
+		const workspace = children.rows.find(({ name }) => name === title)!.workspace;
+		const created = await ctx.get(Workspace, { workspace });
+		const info = await until(created.info, ({ present }) => present, within("CLI session visibility", ctx));
+		assert.ok(info.present);
+		assert.equal(info.private, false);
+		const session = sessionOf(workspace);
 		const feed = withTicks(await ctx.get(AgentConversation, { session, conversation: ROOT_MAIN }), "read", "send");
 		assert.ok(feed);
 		const page = await feed.entries({ limit: 30, order: "ascending" }, ctx);
@@ -75,4 +81,25 @@ it("runs the local tool in stock Pi and commits the result to a native Roam sess
 				&& entry.model[0].content.some((part) => part.type === "text" && part.text === "Continued in Roam")) ?? false;
 		}, within("native Roam continuation", ctx));
 	}, withAbortSignal(AbortSignal.timeout(10_000), context));
+
+	const defaults = await server.host.get(OneThing, { kind: SessionDefaultsKind.name }, context);
+	const defaultsId = await until(defaults.thing, (id) => id !== "", within("Roam session defaults", context));
+	await client.root(async (ctx) => {
+		const edit = withTicks(await ctx.get(SessionDefaultsKind.contract, {
+			workspace: PI_WORKSPACE, thing: ids.thing(defaultsId, SessionDefaultsKind),
+		}), "edit");
+		assert.ok(edit);
+		await edit.setFields({ shared: false }, ctx);
+	}, context);
+	const privateTitle = "CLI session with Private default";
+	await runCli(privateTitle, "Read local-only.txt");
+	await client.root(async (ctx) => {
+		const root = await ctx.get(Workspace, { workspace: PI_WORKSPACE });
+		const children = await until(root.children, (list) => list.rows.some(({ name }) => name === privateTitle), within("CLI-created Private session", ctx));
+		const workspace = children.rows.find(({ name }) => name === privateTitle)!.workspace;
+		const created = await ctx.get(Workspace, { workspace });
+		const info = await until(created.info, ({ present }) => present, within("CLI session visibility", ctx));
+		assert.ok(info.present);
+		assert.equal(info.private, true);
+	}, context);
 });
