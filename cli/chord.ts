@@ -2,7 +2,8 @@
 import { createConnection } from "node:net";
 import { createHost, webSocketLink } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import { checkValue, type Ctx, PI_WORKSPACE, type PiRoamPrincipal, PublicBase, RolePlaces, type SessionId, sessionOf, until, withTicks, Workspace, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { checkValue, type Ctx, Locate, NOT_ASKED, PI_WORKSPACE, type PiRoamPrincipal, PublicBase, RolePlaces, type SessionId, sessionOf, until, withTicks, Workspace, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { ContextView, ConversationView, EntryId } from "@earendil-works/pi-roam/v1/worker";
 import { AgentConversation, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import WebSocket from "ws";
@@ -52,6 +53,26 @@ export async function connect(options: Options, target: Target) {
 			}, deadline()),
 			resume: (last: EntryId | undefined) => host.root(async (context) => (await requireWriter(context)).resume({ last }, context), deadline()),
 			check: () => host.root(async (context) => (await requireWriter(context)).check(context), deadline()),
+			moveTargets: (signal: AbortSignal) => host.root(async (context) => {
+				const { located } = await context.get(Locate, { ...NOT_ASKED, workspace: session });
+				const place = await until(located, () => true, context);
+				const parent = place.kind === "ready" ? place.path.at(-2)?.workspace : undefined;
+				if (parent === undefined || place.kind !== "ready" || place.placement !== "workspace" || place.row.kind !== SessionWorkspace.name) {
+					throw new Error("Could not locate the Roam session");
+				}
+				const { list } = await context.get(RolePlaces, {
+					under: PI_WORKSPACE, kind: "", containers: true, makes: "", activity: false,
+				});
+				const { rows } = await until(list, () => true, context);
+				return { parent, name: place.row.name, targets: rows.filter((row) => row.workspace !== parent
+					&& (row.kind === Project.name || row.path.length === 1)) };
+			}, deadline(signal)),
+			move: (parent: WorkspaceId, to: WorkspaceId, signal: AbortSignal) => host.root(async (context) => {
+				const from = withTicks(await context.get(Workspace, { workspace: parent }), "move");
+				if (from === undefined) throw new Error("You cannot move sessions from this workspace");
+				// Use the original parent so a concurrent move cannot silently change what we confirmed.
+				await from.moveWorkspace({ workspace: session, to }, context);
+			}, deadline(signal)),
 			browserUrl: (signal: AbortSignal) => host.root(async (context) => {
 				const { base } = await context.get(PublicBase, {});
 				const publicBase = await until(base, () => true, context);
@@ -109,6 +130,7 @@ function projectOf(project: string): WorkspaceId {
 	return project as WorkspaceId;
 }
 
-function deadline() {
-	return withAbortSignal(AbortSignal.timeout(30_000), BACKGROUND_CONTEXT);
+function deadline(signal?: AbortSignal) {
+	const timeout = AbortSignal.timeout(30_000);
+	return withAbortSignal(signal === undefined ? timeout : AbortSignal.any([signal, timeout]), BACKGROUND_CONTEXT);
 }

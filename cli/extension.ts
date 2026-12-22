@@ -2,7 +2,7 @@
 import { basename } from "node:path";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { EntryId } from "@earendil-works/pi-roam/v1/worker";
-import { hyperlink } from "@earendil-works/pi-tui";
+import { hyperlink, replaceControlCharacters } from "@earendil-works/pi-tui";
 import { connect } from "./chord.ts";
 import { inspectLocalContext, type LocalContext, localContextStore } from "./local-context.ts";
 import { confirmLocalDirectory, type Connection, pickSession, restoreHistory, sessionTarget, stageResume, takeResume } from "./resume.ts";
@@ -21,6 +21,7 @@ export default function remoteSession(pi: ExtensionAPI) {
 	let remote = restored?.connection;
 	let opening: Promise<Connection> | undefined;
 	let resuming = false;
+	let moving = false;
 	let replacing = false;
 	let written = 0;
 	let failure: "unavailable" | "conflict" | "unconfirmed" | undefined;
@@ -32,6 +33,64 @@ export default function remoteSession(pi: ExtensionAPI) {
 	pi.registerCommand("roam", {
 		description: "Show the browser link to this Roam session",
 		handler: async (_args, ctx) => showLink(ctx),
+	});
+	pi.registerCommand("roam-move", {
+		description: "Move this Roam session to another project or to Global",
+		handler: async (args, ctx) => {
+			const target = args.trim().toLowerCase();
+			if ((target !== "" && target !== "global") || !ctx.hasUI) {
+				ctx.ui.notify("Use /roam-move or /roam-move global in an interactive session.", "warning");
+				return;
+			}
+			const connection = remote;
+			if (connection === undefined) {
+				ctx.ui.notify("No Roam session attached. Create or resume one before moving it.", "warning");
+				return;
+			}
+			if (moving || syncing || failure !== undefined || !ctx.isIdle()) {
+				ctx.ui.notify("Use /roam-move while the Roam session is idle and connected.", "warning");
+				return;
+			}
+			moving = true;
+			const signal = watch.signal;
+			try {
+				const { name, parent, targets } = await connection.moveTargets(signal);
+				if (signal.aborted || failure !== undefined) return;
+				const choices = targets.map((row) => {
+					const global = row.path.length === 1;
+					const label = global ? "Global (no project)"
+						: replaceControlCharacters(row.path.slice(1).map(({ name }) => name).join(" / ")).trim() || "Untitled project";
+					return { workspace: row.workspace, global, label };
+				}).sort((a, b) => Number(b.global) - Number(a.global) || a.label.localeCompare(b.label) || a.workspace.localeCompare(b.workspace));
+				let destination;
+				if (target === "global") {
+					destination = choices.find((choice) => choice.global);
+					if (destination === undefined) {
+						ctx.ui.notify("There is no move to Global available from this session.", "info");
+						return;
+					}
+				} else {
+					if (choices.length === 0) {
+						ctx.ui.notify("No other Roam projects or Global destination available.", "info");
+						return;
+					}
+					const menu = new Map(choices.map((choice, index) => [`${index + 1}. ${choice.label}`, choice]));
+					const selected = await ctx.ui.select("Move this Roam session to…", [...menu.keys()], { signal });
+					destination = selected === undefined ? undefined : menu.get(selected);
+				}
+				if (destination === undefined || signal.aborted || failure !== undefined) return;
+				const title = replaceControlCharacters(name).trim() || "Untitled session";
+				if (!await ctx.ui.confirm("Move Roam session?",
+					`Move ${title} to ${destination.label}? This may change who can access the session and which settings and tools it inherits.`, { signal })) return;
+				if (signal.aborted || failure !== undefined) return;
+				await connection.move(parent, destination.workspace, signal);
+				if (!signal.aborted) ctx.ui.notify(`Moved Roam session to ${destination.label}.`, "info");
+			} catch (error) {
+				if (!signal.aborted) ctx.ui.notify(`Could not move Roam session: ${String(error)}`, "warning");
+			} finally {
+				moving = false;
+			}
+		},
 	});
 	pi.registerCommand("roam-resume", {
 		description: "Browse Roam sessions or open one by ID or link",
@@ -97,7 +156,7 @@ export default function remoteSession(pi: ExtensionAPI) {
 			ctx.ui.notify("Further local turns are blocked. No local transcript was written.", "error");
 			return { action: "handled" };
 		}
-		if (syncing || opening !== undefined || resuming) {
+		if (syncing || opening !== undefined || resuming || moving) {
 			ctx.ui.notify("Wait for Roam to finish the current request.", "warning");
 			return { action: "handled" };
 		}

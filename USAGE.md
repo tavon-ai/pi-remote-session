@@ -21,3 +21,7 @@ These hints are updated after a local turn saves to Roam. They’re specific to 
 Pi loads the same history Roam would use for its next turn, including any compaction summary. It doesn’t replay tools, load earlier compacted-away history, or create a local transcript. New turns use your local model and tools and save to the same Roam conversation.
 
 Resume requires an idle conversation with no queued turns or open CLI import. Quit the old CLI cleanly before resuming; recovering an import left open after a crash is not supported. Update the [worker plugin](roam/README.md#install-the-worker-plugin) along with the CLI.
+
+## Move a session to another project
+
+While the current `pir` session is idle, run `/roam-move`, choose another Roam project or **Global (no project)**, and confirm. Use `/roam-move global` to skip the picker and go straight to confirmation. To move an older session, resume it first. Moving keeps its history and browser link, but can change who has access and which settings and tools it inherits from Roam. It does not change your local directory or where new sessions are created.

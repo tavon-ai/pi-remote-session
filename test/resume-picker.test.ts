@@ -10,13 +10,14 @@ import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { JsonAgentSessionEvent, RpcExtensionUIRequest, RpcResponse } from "@earendil-works/pi-coding-agent";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, Place, TEST_PLACES, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { sessionOf } from "@earendil-works/pi-roam/v1";
-import { connect } from "../cli/chord.ts";
+import { connect, listSessions } from "../cli/chord.ts";
 import { inspectLocalContext, localContextStore } from "../cli/local-context.ts";
 
-it("lists native sessions across places and opens only the selected session", async (t) => {
+it("resumes the selected native session and can move it between Roam workspaces", async (t) => {
 	const home = await mkdtemp(`${tmpdir()}/remote-picker-`);
 	t.after(() => rm(home, { recursive: true, force: true }));
 	const file = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
@@ -120,6 +121,49 @@ it("lists native sessions across places and opens only the selected session", as
 		}
 		assert.ok(notices.some((message) => message.endsWith(`/at/w/${second}`)), notices.join("\n"));
 		assert.ok(notices.every((message) => !message.endsWith(`/at/w/${first}`)));
+
+		const project = await store.makeWorkspace({ workspace: store.pi, kind: Project.name, name: "Roam project", input: { folder: await realpath(checkout) }, by }, context);
+		const move = async (target: string, confirmed: boolean, args = "") => {
+			send({ id: "move", type: "prompt", message: `/roam-move${args ? ` ${args}` : ""}` });
+			const notices: string[] = [];
+			let asked = false;
+			while (true) {
+				const event = await read();
+				if (event.type === "extension_ui_request") {
+					if (event.method === "select") {
+						assert.equal(args, "", "a direct destination skips the picker");
+						assert.equal(event.title, "Move this Roam session to…");
+						const value = event.options.find((label) => label.endsWith(target));
+						assert.ok(value, `No ${target} in ${event.options.join(", ")}`);
+						send({ type: "extension_ui_response", id: event.id, value });
+					}
+					if (event.method === "confirm") {
+						assert.ok(event.message.includes(`Move Planning to ${target}?`));
+						asked = true;
+						send({ type: "extension_ui_response", id: event.id, confirmed });
+					}
+					if (event.method === "notify") notices.push(event.message);
+				}
+				if (event.type === "response" && event.id === "move") {
+					assert.equal(event.success, true);
+					assert.ok(asked, notices.join("\n"));
+					return notices;
+				}
+			}
+		};
+		const parentOf = async (session: string) => (await listSessions(options, AbortSignal.timeout(10_000)))
+			.find((row) => row.workspace === session)?.path.at(-2)?.workspace;
+		const original = await parentOf(second);
+		assert.ok(original);
+		assert.deepEqual(await move("Roam project", false), []);
+		assert.equal(await parentOf(second), original);
+		assert.deepEqual(await move("Roam project", true), ["Moved Roam session to Roam project."]);
+		assert.equal(await parentOf(second), project);
+		assert.deepEqual(await move("Global (no project)", false), []);
+		assert.equal(await parentOf(second), project);
+		assert.deepEqual(await move("Global (no project)", true, "global"), ["Moved Roam session to Global (no project)."]);
+		assert.equal(await parentOf(second), store.pi);
+		assert.notEqual(await parentOf(first), store.pi, "the unselected session did not move");
 	} finally {
 		cli.stdin.end();
 		await closed;
