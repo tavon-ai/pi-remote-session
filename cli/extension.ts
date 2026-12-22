@@ -4,7 +4,8 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-wor
 import type { EntryId } from "@earendil-works/pi-roam/v1/worker";
 import { hyperlink } from "@earendil-works/pi-tui";
 import { connect } from "./chord.ts";
-import { type Connection, pickSession, restoreHistory, sessionTarget, stageResume, takeResume } from "./resume.ts";
+import { inspectLocalContext, type LocalContext, localContextStore } from "./local-context.ts";
+import { confirmLocalDirectory, type Connection, pickSession, restoreHistory, sessionTarget, stageResume, takeResume } from "./resume.ts";
 import { toLocalEntry } from "./transcript.ts";
 import type { LocalEntry } from "../roam/contract.ts";
 
@@ -14,6 +15,9 @@ export default function remoteSession(pi: ExtensionAPI) {
 	delete process.env.PI_REMOTE_TOKEN;
 	const restored = takeResume();
 	const options = url === undefined || host === undefined || token === undefined ? undefined : { url, host, token, socketPath: socketPath || undefined };
+	const destination = process.env.PI_REMOTE_DESTINATION;
+	const local = destination ? localContextStore(destination) : undefined;
+	let localTurn: { context: LocalContext; promptSaved: boolean } | undefined;
 	let remote = restored?.connection;
 	let opening: Promise<Connection> | undefined;
 	let resuming = false;
@@ -40,8 +44,9 @@ export default function remoteSession(pi: ExtensionAPI) {
 			let connection: Connection | undefined;
 			let claimed = false;
 			try {
-				const session = args.trim() === "" ? await pickSession(options, watch.signal, ctx) : sessionTarget(args);
+				const session = args.trim() === "" ? await pickSession(options, watch.signal, ctx, local) : sessionTarget(args);
 				if (session === undefined || watch.signal.aborted) return;
+				if (!await confirmLocalDirectory(session, watch.signal, ctx, local) || watch.signal.aborted) return;
 				connection = await connect(options, { kind: "resume", session });
 				const history = await connection.history();
 				if (watch.signal.aborted) return;
@@ -118,7 +123,8 @@ export default function remoteSession(pi: ExtensionAPI) {
 
 		if (options === undefined) return { action: "handled" };
 		ctx.ui.setStatus("remote-session", "Opening Roam session…");
-		opening = connect(options, { kind: "new", project, name: name || `CLI · ${basename(ctx.cwd)} · ${new Date().toISOString().slice(0, 16)}` });
+		const timestamp = new Date().toISOString().slice(0, 16).replace("T", " ");
+		opening = connect(options, { kind: "new", project, name: name || `${basename(ctx.cwd) || ctx.cwd} · ${timestamp}` });
 		try {
 			remote = await opening;
 			if (watch.signal.aborted) return { action: "handled" };
@@ -140,14 +146,22 @@ export default function remoteSession(pi: ExtensionAPI) {
 	});
 	pi.on("session_before_fork", () => ({ cancel: true }));
 	pi.on("session_before_tree", () => ({ cancel: true }));
-	pi.on("before_agent_start", (_event, ctx) => {
+	pi.on("before_agent_start", async (_event, ctx) => {
+		if (local !== undefined && remote !== undefined && failure === undefined) {
+			localTurn = { context: await inspectLocalContext(ctx.cwd), promptSaved: false };
+		}
 		if (failure !== undefined) ctx.abort();
 	});
 	pi.on("tool_call", () => {
 		if (failure !== undefined) return { block: true, reason: "Local turn stopped: it can no longer save to Roam." };
 	});
 	pi.on("turn_end", (_event, ctx) => save(ctx));
-	pi.on("agent_settled", (_event, ctx) => save(ctx));
+	pi.on("agent_settled", async (_event, ctx) => {
+		await save(ctx);
+		const turn = localTurn;
+		localTurn = undefined;
+		if (failure === undefined && turn?.promptSaved && remote !== undefined) await local?.write(remote.session, turn.context);
+	});
 	pi.on("session_compact", (_event, ctx) => save(ctx));
 	pi.on("session_shutdown", async (_event, ctx) => {
 		watch.abort();
@@ -224,6 +238,7 @@ export default function remoteSession(pi: ExtensionAPI) {
 						}
 						if (failure !== undefined) return;
 						batch.entries.forEach(({ id }, index) => ids.set(id, result.ids[index]!));
+						if (localTurn !== undefined && batch.entries.some(({ entry }) => entry.kind === "user")) localTurn.promptSaved = true;
 					}
 					written = batch.end;
 				}

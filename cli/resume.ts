@@ -4,6 +4,7 @@ import { type SessionId, sessionOf, type WorkspaceId } from "@earendil-works/pi-
 import type { EntryId } from "@earendil-works/pi-roam/v1/worker";
 import { replaceControlCharacters } from "@earendil-works/pi-tui";
 import { type connect, listSessions, type Options } from "./chord.ts";
+import { formatLocalContext, inspectLocalContext, type LocalContextStore, shortDirectoryLabels } from "./local-context.ts";
 
 export type Connection = Awaited<ReturnType<typeof connect>>;
 type ResumeHandoff = { connection: Connection; ids: Map<string, EntryId> };
@@ -22,7 +23,7 @@ export function takeResume() {
 	return value;
 }
 
-export async function pickSession(options: Options, signal: AbortSignal, ctx: ExtensionCommandContext) {
+export async function pickSession(options: Options, signal: AbortSignal, ctx: ExtensionCommandContext, local?: LocalContextStore) {
 	if (!ctx.hasUI) {
 		ctx.ui.notify("Use /roam-resume <session-id-or-url> without an interactive UI.", "warning");
 		return;
@@ -32,15 +33,37 @@ export async function pickSession(options: Options, signal: AbortSignal, ctx: Ex
 		ctx.ui.notify("No Roam sessions found.", "info");
 		return;
 	}
-	const choices = new Map<string, SessionId>([...rows]
+	const sessions = await Promise.all([...rows]
 		.sort((a, b) => (b.activity?.touchedAt ?? 0) - (a.activity?.touchedAt ?? 0) || a.name.localeCompare(b.name) || a.workspace.localeCompare(b.workspace))
-		.map((row, index) => {
-			const title = replaceControlCharacters(row.name).trim() || "Untitled session";
-			const place = replaceControlCharacters(row.path.slice(0, -1).map(({ name }) => name).filter(Boolean).join(" / "));
-			return [`${index + 1}. ${title}${place ? ` — ${place}` : ""}`, sessionOf(row.workspace)] as const;
+		.map(async (row) => {
+			const session = sessionOf(row.workspace);
+			return { row, session, hint: await local?.read(session) };
 		}));
-	const selected = await ctx.ui.select("Resume a Roam session", [...choices.keys()], { signal });
+	const directories = sessions.flatMap(({ hint }) => hint === undefined ? [] : [hint.directory]);
+	const current = directories.length > 0 ? await inspectLocalContext(ctx.cwd) : undefined;
+	const hasMismatch = current !== undefined && directories.some((directory) => directory !== current.directory);
+	if (current !== undefined) directories.push(current.directory);
+	const labels = shortDirectoryLabels(directories);
+	const choices = new Map<string, SessionId>(sessions.map(({ row, session, hint }, index) => {
+		const title = replaceControlCharacters(row.name).trim() || "Untitled session";
+		const place = replaceControlCharacters(row.path.slice(0, -1).map(({ name }) => name).filter(Boolean).join(" / "));
+		const lastUsed = hint === undefined ? "" : ` · last used locally: ${formatLocalContext(hint, labels.get(hint.directory))}`;
+		const mismatch = hint !== undefined && hint.directory !== current?.directory;
+		return [`${index + 1}. ${mismatch ? "⚠ " : ""}${title}${place ? ` — ${place}` : ""}${lastUsed}`, session] as const;
+	}));
+	const header = hasMismatch ? "Resume a Roam session\n⚠ Last used in a different directory" : "Resume a Roam session";
+	const selected = await ctx.ui.select(header, [...choices.keys()], { signal });
 	return selected === undefined ? undefined : choices.get(selected);
+}
+
+export async function confirmLocalDirectory(session: SessionId, signal: AbortSignal, ctx: ExtensionCommandContext, local?: LocalContextStore) {
+	if (!ctx.hasUI) return true;
+	const previous = await local?.read(session);
+	if (previous === undefined) return true;
+	const current = await inspectLocalContext(ctx.cwd);
+	if (current.directory === previous.directory) return true;
+	return ctx.ui.confirm("Resume in a different local directory?",
+		`Last used locally: ${formatLocalContext(previous)}\nCurrent terminal: ${formatLocalContext(current)}\nTools will run from the current terminal's directory.`, { signal });
 }
 
 export function sessionTarget(raw: string) {
