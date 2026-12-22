@@ -48,7 +48,7 @@ async function launch() {
 		const extension = fileURLToPath(new URL("../cli/extension.ts", import.meta.url));
 		const child = spawn("pi", ["--no-session", "-e", extension], {
 			stdio: "inherit",
-			env: { ...process.env, PI_REMOTE_URL: endpoint.base, PI_REMOTE_SOCKET: socketPath ?? "", PI_REMOTE_HOST: host, PI_REMOTE_TOKEN: token, PI_REMOTE_PROJECT: options.project, PI_REMOTE_NAME: options.name ?? "" },
+			env: { ...process.env, PI_REMOTE_URL: endpoint.base, PI_REMOTE_SOCKET: socketPath ?? "", PI_REMOTE_HOST: host, PI_REMOTE_TOKEN: token, PI_REMOTE_DESTINATION: destination, PI_REMOTE_PROJECT: options.project, PI_REMOTE_NAME: options.name ?? "" },
 		});
 		// The child shares the terminal and receives Ctrl+C itself. Forward only an external SIGTERM.
 		const interrupt = () => {};

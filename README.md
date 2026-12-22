@@ -27,13 +27,17 @@ To omit the flag in future launches, add `export PI_REMOTE_SSH=alice@roam.exampl
 
 Send a prompt to create the session. Like sessions started in the Roam UI, it inherits the workspace’s sharing default (shared with people who already have access, unless the default is set to Private).
 
-Pi shows **View in Roam** with the full browser URL; type `/roam` to see it again. Click the URL (your terminal may require a modifier key), or copy it if your terminal does not support hyperlinks. The link does not sign you in or grant access. If Roam has no public address (a configured hostname or Radius address), look for `CLI · <directory> · <timestamp>` in Roam’s session list instead. Use `--name` if you want a custom title.
+Pi shows **View in Roam** with the full browser URL; type `/roam` to see it again. Click the URL (your terminal may require a modifier key), or copy it if your terminal does not support hyperlinks. The link does not sign you in or grant access. If Roam has no public address (a configured hostname or Radius address), look for `<directory> · YYYY-MM-DD HH:mm` (UTC) in Roam’s session list instead. Use `--name` if you want a custom title.
 
 **Saved on Roam** means the transcript commit succeeded. Quit the terminal Pi before sending a prompt from Roam; you can then continue in that same session.
 
 ## Resume a Roam session in the CLI
 
 Open a fresh `pi-remote-session` window connected to the same Roam server. Before sending a prompt, run `/roam-resume` to browse sessions across projects, most recently active first. Use the arrow keys to choose a session, Enter to open it, or Esc to cancel. To skip the picker, run `/roam-resume <session-id-or-url>` with the session's workspace ID or a link from **Copy link** or `/roam`. Run the CLI from the local directory where you want its tools to work; it does not switch directories to match Roam.
+
+The picker shows the last-used local checkout and Git branch when available. It starts with the directory name and adds parent directories only when needed to distinguish paths. Outside Git it shows the local directory instead. A `⚠` marks sessions last used in a different directory. If you resume one interactively, Pi shows both paths and asks before opening the session. A branch change alone does not prompt, and Pi never switches directories or branches.
+
+These hints are updated after a local turn saves to Roam. They’re stored only on this machine, under `${XDG_STATE_HOME:-$HOME/.local/state}/pi-remote-session/sessions/`, and are specific to the SSH destination you used. Sessions without a hint still work normally.
 
 Pi loads the conversation history Roam would use for its next turn, including any compaction summary, into memory. It does not replay old tools, load earlier compacted-away history, or create a local transcript. New turns use your local model and tools and save to the same Roam conversation.
 

@@ -1,6 +1,6 @@
 // Resume the same native Roam conversation in stock Pi, with no tool replay or local transcript.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -11,6 +11,7 @@ import { AgentConversation, AgentKind, ROOT_MAIN } from "@earendil-works/pi-roam
 import { ids, owner, TEST_MODEL_PROVIDER, testModelProvider, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/worker";
 import { connect } from "../cli/chord.ts";
+import { localContextStore } from "../cli/local-context.ts";
 
 it("resumes after a browser turn and appends only the new local turn", async (t) => {
 	const home = await mkdtemp(join(tmpdir(), "remote-resume-"));
@@ -27,11 +28,14 @@ it("resumes after a browser turn and appends only the new local turn", async (t)
 	const host = `127.0.0.1:${server.port}`;
 	const options = { url: `http://${host}`, host, token: server.token(principal) };
 	const title = "Native resume";
+	const destination = "test@roam.example.com";
+	const state = join(home, "state");
+	const local = localContextStore(destination, state);
 	const launch = () => new RpcClient({
 		cliPath: file("../node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
 		args: ["--no-session", "-ne", "-e", file("../cli/extension.ts"), "-e", file("./local-provider.ts")],
 		provider: "local-probe", model: "faux-1", cwd: home,
-		env: { PI_OFFLINE: "1", PI_CODING_AGENT_DIR: profile, PI_REMOTE_URL: options.url, PI_REMOTE_HOST: host, PI_REMOTE_TOKEN: options.token, PI_REMOTE_NAME: title },
+		env: { PI_OFFLINE: "1", PI_CODING_AGENT_DIR: profile, PI_REMOTE_URL: options.url, PI_REMOTE_HOST: host, PI_REMOTE_TOKEN: options.token, PI_REMOTE_NAME: title, PI_REMOTE_DESTINATION: destination, XDG_STATE_HOME: state },
 	});
 	const browser = await server.client(principal, context);
 	const first = launch();
@@ -54,6 +58,7 @@ it("resumes after a browser turn and appends only the new local turn", async (t)
 		await first.stop();
 	}
 
+	assert.deepEqual(await local.read(session), { directory: await realpath(home), branch: undefined });
 	const stale = await connect(options, { kind: "resume", session });
 	try {
 		const history = await stale.history();
@@ -80,6 +85,9 @@ it("resumes after a browser turn and appends only the new local turn", async (t)
 	}
 
 	await writeFile(join(home, "local-only.txt"), "Read in the resumed CLI");
+	// Simulate a state directory that became unwritable without disturbing the Roam transcript.
+	await rm(join(state, "pi-remote-session"), { recursive: true });
+	await writeFile(join(state, "pi-remote-session"), "not a directory");
 	const resumed = launch();
 	const notices: string[] = [];
 	const tools: string[] = [];

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { type JsonAgentSessionEvent, RpcClient, type RpcExtensionUIRequest } from "@earendil-works/pi-coding-agent";
@@ -27,7 +27,10 @@ for (const setup of ["public base", "no public address"] as const) {
 		t.after(() => server.close(context));
 		const principal = await owner(server, context);
 		const host = `127.0.0.1:${server.port}`;
-		const title = "Session link probe";
+		const title = setup === "public base" ? "Session link probe" : "";
+		const prefix = `${basename(home)} · `;
+		const matchesTitle = (name: string) => title ? name === title
+			: name.startsWith(prefix) && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(name.slice(prefix.length));
 		const cli = new RpcClient({
 			cliPath: file("../node_modules/@earendil-works/pi-coding-agent/dist/cli.js"),
 			args: ["--no-session", "-ne", "-e", file("../cli/extension.ts"), "-e", file("./local-provider.ts")],
@@ -57,12 +60,12 @@ for (const setup of ["public base", "no public address"] as const) {
 			const reader = await server.client(principal, context);
 			const session = await reader.root(async (ctx) => {
 				const root = await ctx.get(Workspace, { workspace: PI_WORKSPACE });
-				const list = await until(root.children, ({ rows }) => rows.some(({ name }) => name === title), within("CLI-created session", ctx));
-				const workspace = list.rows.find(({ name }) => name === title)!.workspace;
+				const list = await until(root.children, ({ rows }) => rows.some(({ name }) => matchesTitle(name)), within("CLI-created session", ctx));
+				const workspace = list.rows.find(({ name }) => matchesTitle(name))!.workspace;
 				const target = await ctx.get(Locate, { ...NOT_ASKED, workspace });
 				const located = await until(target.located, (answer) => answer.kind === "ready", within("addressable session", ctx));
 				assert.equal(located.kind, "ready");
-				assert.equal(located.row.name, title);
+				assert.ok(matchesTitle(located.row.name), located.row.name);
 				return workspace;
 			}, context);
 			const expected = setup === "public base" ? `${linkPrefix}https://relay.example.test/pi/device/at/w/${session}` : noPublicAddress;
