@@ -16,9 +16,11 @@ Let a caller submit a prompt to Durable's **existing conversation queue** and sp
 
 Durable owns admission, run identity, transcript commits, and queue advancement. Roam should expose the operation over Chord and use ordinary Chord method results for commits. This does not require a separate Chord queue, a UI-only lock, or a new acknowledgment protocol. API names and the mechanics of executor ownership and recovery are open for review.
 
+The proposed first scheduling policy is to let the active turn finish on its current runtime, then run each queued prompt where it originated: CLI prompts run locally, and browser prompts run on Roam. Verify that supported APIs can express this before committing to it. Start with follow-ups at turn boundaries. Steering or stopping a turn from the other runtime is out of scope until there is a control path that targets the right turn.
+
 ## Acceptance checks
 
 - A first CLI prompt can create a native Roam session and start an externally executed turn without invoking a Roam model or tool for that turn.
-- While the CLI is running a local tool, a second user can send a normal browser follow-up. It stays queued, then runs against the committed transcript when the CLI finishes.
+- Test with two identities. While the CLI user runs a gated local tool, a browser participant can watch the output and send human chat without starting another agent turn. Their browser prompt stays queued, then runs on Roam against the committed transcript when the CLI finishes. Verify correct author attribution, queue order, at most one active turn, and that each runtime uses only its own tools. Verify that a Viewer cannot prompt and that disconnecting a reader does not interrupt the active turn.
 - If the browser already has an active turn, the CLI prompt waits in the same queue and does not start local execution early.
 - If the CLI disconnects, recovery lets the queue proceed, rejects late writes from the abandoned turn, and does not rerun its local tools.
