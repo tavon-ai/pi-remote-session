@@ -23,6 +23,8 @@ Then, from your project directory, replace the example SSH destination with your
 pi-remote-session --ssh alice@roam.example.com
 ```
 
+To omit the flag in future launches, add `export PI_REMOTE_SSH=alice@roam.example.com` to your shell configuration. `--ssh` overrides it. There is no built-in hostname.
+
 Send a prompt and look for `CLI · <directory> · <timestamp>` in Roam’s session list. Use `--name` if you want a custom title. **Saved on Roam** means the transcript commit succeeded. Quit the terminal Pi before sending a prompt from Roam; you can then continue in that same session.
 
 ## Pilot and open questions

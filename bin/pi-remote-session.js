@@ -10,14 +10,14 @@ import { parseArgs } from "node:util";
 
 const options = parseArgs({ options: {
 	help: { type: "boolean", short: "h" },
-	ssh: { type: "string", default: "mdl-pi.exe.xyz" },
+	ssh: { type: "string" },
 	project: { type: "string", default: "" },
 	name: { type: "string" },
 	"local-port": { type: "string", default: "18799" },
 } }).values;
 
 if (options.help) {
-	console.log("pi-remote-session [--ssh host] [--project workspace-id] [--name title] [--local-port 18799]");
+	console.log("pi-remote-session [--ssh [user@]host] [--project workspace-id] [--name title] [--local-port 18799]\nSet the SSH destination with --ssh or PI_REMOTE_SSH. The flag takes precedence.");
 } else {
 	try {
 		process.exitCode = await launch();
@@ -28,7 +28,9 @@ if (options.help) {
 }
 
 async function launch() {
-	if (!/^[\w][\w.@-]*$/.test(options.ssh)) throw new Error("Invalid SSH destination");
+	const destination = options.ssh ?? process.env.PI_REMOTE_SSH;
+	if (destination === undefined || destination === "") throw new Error("Set an SSH destination with --ssh or PI_REMOTE_SSH");
+	if (!/^[\w][\w.@-]*$/.test(destination)) throw new Error("Invalid SSH destination");
 	const port = Number(options["local-port"]);
 	if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid local port");
 	const base = `http://127.0.0.1:${port}`;
@@ -38,9 +40,9 @@ async function launch() {
 	let token;
 	let tunnel = false;
 	try {
-		ssh(["-M", "-S", control, "-fNT", "-o", "ExitOnForwardFailure=yes", "-L", `127.0.0.1:${port}:${host}`, options.ssh]);
+		ssh(["-M", "-S", control, "-fNT", "-o", "ExitOnForwardFailure=yes", "-L", `127.0.0.1:${port}:${host}`, destination]);
 		tunnel = true;
-		const output = ssh(["-S", control, options.ssh, "~/.local/bin/pi-roam"]);
+		const output = ssh(["-S", control, destination, "~/.local/bin/pi-roam"]);
 		const link = output.match(/http:\/\/127\.0\.0\.1:8799\/_pi-roam\/sign-in\/owner\/#([^\s]+)/)?.[1];
 		if (link === undefined) throw new Error("Could not obtain a Roam owner link");
 		const signedIn = await post(`${base}/_pi-roam/sign-in/owner/`, { host, "user-agent": "pi-remote-session" }, JSON.stringify({ token: link }));
@@ -69,7 +71,7 @@ async function launch() {
 		if (token !== undefined) {
 			await post(`${base}/_pi-roam/sign-out`, { host, authorization: `Bearer ${token}` }, "").catch(() => undefined);
 		}
-		if (tunnel) spawnSync("ssh", ["-S", control, "-O", "exit", options.ssh], { stdio: "ignore", timeout: 5000 });
+		if (tunnel) spawnSync("ssh", ["-S", control, "-O", "exit", destination], { stdio: "ignore", timeout: 5000 });
 		rmSync(temp, { recursive: true, force: true });
 	}
 }
