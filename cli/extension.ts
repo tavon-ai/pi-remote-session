@@ -7,7 +7,7 @@ import { toLocalEntry } from "./transcript.ts";
 import type { LocalEntry } from "../roam/contract.ts";
 
 export default function remoteSession(pi: ExtensionAPI) {
-	const { PI_REMOTE_URL: url, PI_REMOTE_HOST: host, PI_REMOTE_TOKEN: token, PI_REMOTE_PROJECT: project = "", PI_REMOTE_NAME: name = "" } = process.env;
+	const { PI_REMOTE_URL: url, PI_REMOTE_SOCKET: socketPath, PI_REMOTE_HOST: host, PI_REMOTE_TOKEN: token, PI_REMOTE_PROJECT: project = "", PI_REMOTE_NAME: name = "" } = process.env;
 	// Never pass a Roam sign-in to the agent's local tool subprocesses.
 	delete process.env.PI_REMOTE_TOKEN;
 	let remote: Awaited<ReturnType<typeof connect>> | undefined;
@@ -46,7 +46,7 @@ export default function remoteSession(pi: ExtensionAPI) {
 		if (remote !== undefined) return { action: "continue" };
 
 		ctx.ui.setStatus("remote-session", "Opening Roam session…");
-		opening = connect({ url, host, token, project, name: name || `CLI · ${basename(ctx.cwd)} · ${new Date().toISOString().slice(0, 16)}` });
+		opening = connect({ url, socketPath: socketPath || undefined, host, token, project, name: name || `CLI · ${basename(ctx.cwd)} · ${new Date().toISOString().slice(0, 16)}` });
 		try {
 			remote = await opening;
 			ctx.ui.setStatus("remote-session", "Roam session ready · local tools");

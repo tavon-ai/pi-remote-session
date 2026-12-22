@@ -1,4 +1,5 @@
 // Connect like Roam's Node client: an authenticated Chord link with ordinary remote method results.
+import { createConnection } from "node:net";
 import { createHost, webSocketLink } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { checkValue, type Ctx, PI_WORKSPACE, type PiRoamPrincipal, sessionOf, until, withTicks, Workspace, WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -7,12 +8,17 @@ import { AgentConversation, ROOT_MAIN, SessionWorkspace } from "@earendil-works/
 import WebSocket from "ws";
 import { type LocalEntry, RemoteSession } from "../roam/contract.ts";
 
-export type Options = { url: string; host: string; token: string; project: string; name: string };
+export type Options = { url: string; socketPath?: string; host: string; token: string; project: string; name: string };
 
 export async function connect(options: Options) {
 	const url = new URL("/chord", options.url);
 	url.protocol = "ws:";
-	const socket = new WebSocket(url, { headers: { host: options.host, authorization: `Bearer ${options.token}` }, handshakeTimeout: 10_000 });
+	const socketPath = options.socketPath;
+	const socket = new WebSocket(url, {
+		headers: { host: options.host, authorization: `Bearer ${options.token}` },
+		handshakeTimeout: 10_000,
+		createConnection: socketPath === undefined ? undefined : () => createConnection({ path: socketPath }),
+	});
 	const host = createHost<PiRoamPrincipal>({ onError: (error) => console.error(`Roam link: ${String(error)}`) });
 	const ctx = deadline();
 	try {

@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -13,11 +14,11 @@ const options = parseArgs({ options: {
 	ssh: { type: "string" },
 	project: { type: "string", default: "" },
 	name: { type: "string" },
-	"local-port": { type: "string", default: "18799" },
+	"local-port": { type: "string" },
 } }).values;
 
 if (options.help) {
-	console.log("pi-remote-session [--ssh [user@]host] [--project workspace-id] [--name title] [--local-port 18799]\nSet the SSH destination with --ssh or PI_REMOTE_SSH. The flag takes precedence.");
+	console.log("pi-remote-session [--ssh [user@]host] [--project workspace-id] [--name title] [--local-port port]\nSet the SSH destination with --ssh or PI_REMOTE_SSH. The flag takes precedence.\nEach launch uses a private socket unless --local-port is set.");
 } else {
 	try {
 		process.exitCode = await launch();
@@ -31,27 +32,23 @@ async function launch() {
 	const destination = options.ssh ?? process.env.PI_REMOTE_SSH;
 	if (destination === undefined || destination === "") throw new Error("Set an SSH destination with --ssh or PI_REMOTE_SSH");
 	if (!/^[\w][\w.@-]*$/.test(destination)) throw new Error("Invalid SSH destination");
-	const port = Number(options["local-port"]);
-	if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Invalid local port");
-	const base = `http://127.0.0.1:${port}`;
+	const port = options["local-port"] === undefined ? undefined : Number(options["local-port"]);
+	if (port !== undefined && (!Number.isInteger(port) || port < 1024 || port > 65535)) throw new Error("Invalid local port");
 	const host = "127.0.0.1:8799";
 	const temp = mkdtempSync(join(tmpdir(), "pi-remote-session-"));
 	const control = join(temp, "ssh");
+	const socketPath = port === undefined ? join(temp, "roam") : undefined;
+	const endpoint = { base: port === undefined ? `http://${host}` : `http://127.0.0.1:${port}`, host, socketPath };
 	let token;
 	let tunnel = false;
 	try {
-		ssh(["-M", "-S", control, "-fNT", "-o", "ExitOnForwardFailure=yes", "-L", `127.0.0.1:${port}:${host}`, destination]);
+		ssh(["-M", "-S", control, "-fNT", "-o", "ExitOnForwardFailure=yes", "-L", `${socketPath ?? `127.0.0.1:${port}`}:${host}`, destination]);
 		tunnel = true;
-		const output = ssh(["-S", control, destination, "~/.local/bin/pi-roam"]);
-		const link = output.match(/http:\/\/127\.0\.0\.1:8799\/_pi-roam\/sign-in\/owner\/#([^\s]+)/)?.[1];
-		if (link === undefined) throw new Error("Could not obtain a Roam owner link");
-		const signedIn = await post(`${base}/_pi-roam/sign-in/owner/`, { host, "user-agent": "pi-remote-session" }, JSON.stringify({ token: link }));
-		if (typeof signedIn.token !== "string") throw new Error("Roam did not return a sign-in token");
-		token = signedIn.token;
+		token = await signIn(control, destination, endpoint);
 		const extension = fileURLToPath(new URL("../cli/extension.ts", import.meta.url));
 		const child = spawn("pi", ["--no-session", "-e", extension], {
 			stdio: "inherit",
-			env: { ...process.env, PI_REMOTE_URL: base, PI_REMOTE_HOST: host, PI_REMOTE_TOKEN: token, PI_REMOTE_PROJECT: options.project, PI_REMOTE_NAME: options.name ?? "" },
+			env: { ...process.env, PI_REMOTE_URL: endpoint.base, PI_REMOTE_SOCKET: socketPath ?? "", PI_REMOTE_HOST: host, PI_REMOTE_TOKEN: token, PI_REMOTE_PROJECT: options.project, PI_REMOTE_NAME: options.name ?? "" },
 		});
 		// The child shares the terminal and receives Ctrl+C itself. Forward only an external SIGTERM.
 		const interrupt = () => {};
@@ -69,27 +66,45 @@ async function launch() {
 		}
 	} finally {
 		if (token !== undefined) {
-			await post(`${base}/_pi-roam/sign-out`, { host, authorization: `Bearer ${token}` }, "").catch(() => undefined);
+			await post(endpoint, "/_pi-roam/sign-out", { authorization: `Bearer ${token}` }, "").catch(() => undefined);
 		}
 		if (tunnel) spawnSync("ssh", ["-S", control, "-O", "exit", destination], { stdio: "ignore", timeout: 5000 });
 		rmSync(temp, { recursive: true, force: true });
 	}
 }
 
-// Use a normal Node HTTP client so Host names the SSH tunnel's remote listener, not its local port.
-async function post(url, headers, body) {
+async function signIn(control, destination, endpoint) {
+	const path = "/_pi-roam/sign-in/owner/";
+	for (let attempt = 0; ; attempt++) {
+		const output = ssh(["-S", control, destination, "~/.local/bin/pi-roam"]);
+		const link = output.match(/http:\/\/127\.0\.0\.1:8799\/_pi-roam\/sign-in\/owner\/#([^\s]+)/)?.[1];
+		if (link === undefined) throw new Error("Could not obtain a Roam owner link");
+		const response = await post(endpoint, path, { "user-agent": "pi-remote-session" }, JSON.stringify({ token: link }));
+		// Issuing another owner link invalidates the previous one. Retry only an explicit refusal, not a lost response.
+		if (response.status === 403 && attempt < 5) {
+			await delay(Math.random() * (100 * 2 ** attempt));
+			continue;
+		}
+		if (response.status !== 200) throw new Error(`Roam refused ${path} (${response.status})`);
+		const signedIn = JSON.parse(response.text);
+		if (typeof signedIn.token !== "string") throw new Error("Roam did not return a sign-in token");
+		return signedIn.token;
+	}
+}
+
+// Host names the SSH tunnel's remote listener, regardless of the local endpoint.
+async function post(endpoint, path, headers, body) {
 	const response = await new Promise((resolve, reject) => {
-		const pending = request(url, {
-			method: "POST", signal: AbortSignal.timeout(10_000),
-			headers: { ...headers, "content-type": "application/json", "content-length": Buffer.byteLength(body) },
+		const pending = request(new URL(path, endpoint.base), {
+			method: "POST", socketPath: endpoint.socketPath, signal: AbortSignal.timeout(10_000),
+			headers: { ...headers, host: endpoint.host, "content-type": "application/json", "content-length": Buffer.byteLength(body) },
 		}, resolve);
 		pending.once("error", reject);
 		pending.end(body);
 	});
 	let text = "";
 	for await (const chunk of response.setEncoding("utf8")) text += chunk;
-	if (response.statusCode !== 200) throw new Error(`Roam refused ${new URL(url).pathname} (${response.statusCode})`);
-	return JSON.parse(text);
+	return { status: response.statusCode, text };
 }
 
 function ssh(args) {

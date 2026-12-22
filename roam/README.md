@@ -12,7 +12,7 @@ The plugin does not reserve a place in Roam’s turn queue. If Roam starts a com
 
 ## How SSH and sign-in work
 
-SSH forwards `127.0.0.1:18799` on your computer to `127.0.0.1:8799` on the server. If `18799` is in use, pass `--local-port <port>` to change the local end only. The tunnel does not expose Roam publicly or change any existing proxy.
+Each launch forwards a private Unix socket on your computer to `127.0.0.1:8799` on the server, so simultaneous launches don’t compete for a local port. If you need a specific local TCP port instead, pass `--local-port <port>`. The tunnel does not expose Roam publicly or change any existing proxy.
 
 Roam still requires its own sign-in. The launcher runs `pi-roam` over SSH to request a one-time owner link, redeems it through the tunnel, and uses the returned token to connect to Roam as the owner. It does not read browser credentials. When Pi exits, the launcher attempts to sign out and closes the tunnel. A browser invitation alone is not enough for this flow.
 
