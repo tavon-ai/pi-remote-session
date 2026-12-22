@@ -1,0 +1,55 @@
+// Connect like Roam's Node client: an authenticated Chord link with ordinary remote method results.
+import { createHost, webSocketLink } from "@earendil-works/chord";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { checkValue, type Ctx, PI_WORKSPACE, type PiRoamPrincipal, sessionOf, withTicks, Workspace, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import WebSocket from "ws";
+import { type LocalEntry, RemoteSession } from "../roam/contract.ts";
+
+export type Options = { url: string; host: string; token: string; project: string; name: string };
+
+export async function connect(options: Options) {
+	const url = new URL("/chord", options.url);
+	url.protocol = "ws:";
+	const socket = new WebSocket(url, { headers: { host: options.host, authorization: `Bearer ${options.token}` }, handshakeTimeout: 10_000 });
+	const host = createHost<PiRoamPrincipal>({ onError: (error) => console.error(`Roam link: ${String(error)}`) });
+	const ctx = deadline();
+	try {
+		host.connect(webSocketLink(socket), { principal: { kind: "server" } }, BACKGROUND_CONTEXT);
+		await host.load([], ctx);
+		const workspace = projectOf(options.project);
+		const session = await host.root(async (context) => {
+			const place = withTicks(await context.get(Workspace, { workspace }), "make");
+			if (place === undefined) throw new Error("You cannot create Roam sessions in this workspace");
+			const made = await place.makeWorkspace({ kind: SessionWorkspace.name, name: options.name, input: { shared: false } }, context);
+			return sessionOf(made.workspace);
+		}, ctx);
+		const requireWriter = async (context: Ctx<PiRoamPrincipal>) => {
+			const writer = withTicks(await context.get(RemoteSession, { session, conversation: ROOT_MAIN }), "configure");
+			if (writer === undefined) throw new Error("You cannot write this Roam session");
+			return writer;
+		};
+		await host.root(async (context) => (await requireWriter(context)).begin(context), deadline());
+		return {
+			session,
+			append: (entries: LocalEntry[]) => host.root(async (context) => (await requireWriter(context)).append({ entries }, context), deadline()),
+			finish: () => host.root(async (context) => (await requireWriter(context)).finish(context), deadline()),
+			close: () => { socket.close(); return host.close(BACKGROUND_CONTEXT); },
+		};
+	} catch (error) {
+		socket.close();
+		await host.close(BACKGROUND_CONTEXT);
+		throw error;
+	}
+}
+
+function projectOf(project: string): WorkspaceId {
+	if (project === "") return PI_WORKSPACE;
+	if (checkValue(WorkspaceId, project) !== undefined) throw new Error("Invalid Roam workspace ID");
+	// WorkspaceId's wire schema validated the string.
+	return project as WorkspaceId;
+}
+
+function deadline() {
+	return withAbortSignal(AbortSignal.timeout(30_000), BACKGROUND_CONTEXT);
+}

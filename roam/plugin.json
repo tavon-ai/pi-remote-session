@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "tavon.remote-session",
+  "version": "0.1.0",
+  "title": "Pi Remote Session",
+  "description": "Save local Pi CLI transcripts into native Roam sessions. Pilot: do not prompt from Roam while the CLI is active."
+}
