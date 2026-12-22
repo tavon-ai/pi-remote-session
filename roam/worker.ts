@@ -41,13 +41,12 @@ export default defineFacet((host) => {
 				const target = await needTarget(ctx);
 				return target.commit(async (tx) => {
 					const state = await needImport(tx, target.id, person.person);
-					if ((await tx.doc(LiveDoc, target.id)).run !== undefined || await tx.latestEntryId(target.id) !== state.last) {
-						throw forbidden("Roam advanced this conversation after the last remote save");
-					}
+					if ((await tx.doc(LiveDoc, target.id)).run !== undefined) return { kind: "conflict", reason: "roam-running" } as const;
+					if (await tx.latestEntryId(target.id) !== state.last) return { kind: "conflict", reason: "transcript-advanced" } as const;
 					const ids: EntryId[] = [];
 					for (const entry of entries) ids.push(await append(tx, target.id, entry, author));
 					state.last = ids.at(-1);
-					return ids;
+					return { kind: "saved", ids } as const;
 				}, ctx);
 			},
 			finish: async (ctx) => {

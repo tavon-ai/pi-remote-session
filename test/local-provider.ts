@@ -8,6 +8,20 @@ export default function localProvider(pi: ExtensionAPI) {
 		fauxAssistantMessage(fauxToolCall("read", { path: "local-only.txt" }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("Local Pi answered"),
 	]);
+	if (process.env.PI_REMOTE_TEST_HOLD === "1") {
+		pi.on("tool_result", async (event, ctx) => {
+			if (event.toolName !== "read") return;
+			const signal = ctx.signal;
+			if (signal === undefined) throw new Error("The local tool must be part of an active run");
+			const stopped = new Promise<void>((resolve) => {
+				if (signal.aborted) resolve();
+				else signal.addEventListener("abort", () => resolve(), { once: true });
+			});
+			process.stderr.write("local-probe: tool result waiting for abort\n");
+			await stopped;
+			process.stderr.write("local-probe: observed agent abort\n");
+		});
+	}
 	pi.registerProvider(faux.provider.id, {
 		api: faux.api,
 		apiKey: "fixture",

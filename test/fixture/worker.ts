@@ -1,7 +1,7 @@
 // The test facet commits external progress and can keep a native conversation-owned task parked.
 import { bool, defineFacet, invalid, until } from "@earendil-works/pi-roam/v1";
-import { conversationId } from "@earendil-works/pi-roam/v1/harness";
-import { admitBySessionAccess, defineExtension, defineSignal, defineTask } from "@earendil-works/pi-roam/v1/worker";
+import { conversationId, inputDraft } from "@earendil-works/pi-roam/v1/harness";
+import { admitBySessionAccess, defineExtension, defineSignal, defineTask, LiveDoc } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { LocalParked, LocalProgress, Progress } from "./contract.ts";
 
@@ -44,6 +44,20 @@ export default defineFacet((host, facet) => {
 				const { target } = await needTarget(ctx);
 				await target.commit((tx) => tx.appendEntry(LocalProgress, target.id, { data: { text } }), ctx);
 				return null;
+			},
+			writePrompt: async ({ text }, ctx) => {
+				if (ctx.principal?.kind !== "person") throw invalid("args", "A prompt needs a person");
+				const { harness, target } = await needTarget(ctx);
+				await harness.ready(ctx);
+				const author = { kind: "person", person: ctx.principal.person, name: ctx.principal.name } as const;
+				const draft = inputDraft(author, text, []);
+				const submission = await target.submit({
+					type: "write",
+					entry: { ...draft.entry, model: [{ role: "user", content: draft.content, timestamp: Date.now() }] },
+				}, ctx);
+				const result = await submission.status(ctx);
+				const busy = await target.commit(async (tx) => (await tx.doc(LiveDoc, target.id)).run !== undefined, ctx);
+				return { done: result.status === "done", busy };
 			},
 			park: async (_args, ctx) => {
 				const { harness, target } = await needTarget(ctx);

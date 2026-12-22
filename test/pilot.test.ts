@@ -29,15 +29,22 @@ it("runs the local tool in stock Pi and commits the result to a native Roam sess
 	const host = `127.0.0.1:${server.port}`;
 	const title = "CLI remote persistence probe";
 	const cli = file("../node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
-	const running = promisify(execFile)(process.execPath, [
-		cli, "--no-session", "-ne", "-e", file("../cli/extension.ts"), "-e", file("./local-provider.ts"),
-		"--provider", "local-probe", "--model", "faux-1", "-p", "Read local-only.txt",
-	], { cwd, timeout: 60_000, env: {
-		...process.env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: profile,
-		PI_REMOTE_URL: `http://${host}`, PI_REMOTE_HOST: host, PI_REMOTE_TOKEN: server.token(principal), PI_REMOTE_NAME: title,
-	} });
-	running.child.stdin!.end();
-	const output = await running;
+	const runCli = (name: string, ...prompts: string[]) => {
+		const running = promisify(execFile)(process.execPath, [
+			cli, "--no-session", "-ne", "-e", file("../cli/extension.ts"), "-e", file("./local-provider.ts"),
+			"--provider", "local-probe", "--model", "faux-1", "-p", ...prompts,
+		], { cwd, timeout: 60_000, env: {
+			...process.env, PI_OFFLINE: "1", PI_CODING_AGENT_DIR: profile,
+			PI_REMOTE_URL: `http://${host}`, PI_REMOTE_HOST: host, PI_REMOTE_TOKEN: server.token(principal), PI_REMOTE_NAME: name,
+		} });
+		running.child.stdin!.end();
+		return running;
+	};
+	const idleTitle = "Unprompted CLI must not create this session";
+	const idle = await runCli(idleTitle);
+	assert.equal(idle.stdout, "");
+	assert.equal(idle.stderr, "");
+	const output = await runCli(title, "Read local-only.txt");
 	assert.equal(output.stderr, "");
 	assert.match(output.stdout, /Local Pi answered/);
 	assert.ok(!(await readdir(profile, { recursive: true })).some((path) => path.endsWith(".jsonl")));
@@ -45,6 +52,7 @@ it("runs the local tool in stock Pi and commits the result to a native Roam sess
 	await client.root(async (ctx) => {
 		const root = await ctx.get(Workspace, { workspace: PI_WORKSPACE });
 		const children = await until(root.children, (list) => list.rows.some(({ name }) => name === title), within("CLI-created session", ctx));
+		assert.ok(!children.rows.some(({ name }) => name === idleTitle));
 		const session = sessionOf(children.rows.find(({ name }) => name === title)!.workspace);
 		const feed = withTicks(await ctx.get(AgentConversation, { session, conversation: ROOT_MAIN }), "read", "send");
 		assert.ok(feed);

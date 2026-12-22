@@ -1,8 +1,9 @@
 // Connect like Roam's Node client: an authenticated Chord link with ordinary remote method results.
 import { createHost, webSocketLink } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import { checkValue, type Ctx, PI_WORKSPACE, type PiRoamPrincipal, sessionOf, withTicks, Workspace, WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { checkValue, type Ctx, PI_WORKSPACE, type PiRoamPrincipal, sessionOf, until, withTicks, Workspace, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { ConversationView } from "@earendil-works/pi-roam/v1/worker";
+import { AgentConversation, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import WebSocket from "ws";
 import { type LocalEntry, RemoteSession } from "../roam/contract.ts";
 
@@ -33,6 +34,16 @@ export async function connect(options: Options) {
 		return {
 			session,
 			append: (entries: LocalEntry[]) => host.root(async (context) => (await requireWriter(context)).append({ entries }, context), deadline()),
+			waitForRoamRun: (signal: AbortSignal) => host.root(async (context) => {
+				const feed = withTicks(await context.get(AgentConversation, { session, conversation: ROOT_MAIN }), "read");
+				if (feed === undefined) throw new Error("You cannot watch this Roam conversation");
+				await until(feed.view, (raw) => {
+					// The feed carries Durable's opaque conversation-view wire value.
+					const view = raw as ConversationView | null;
+					const live = view?.docs["pi.live"] as { run?: object } | undefined;
+					return live?.run !== undefined;
+				}, context);
+			}, withAbortSignal(signal, BACKGROUND_CONTEXT)),
 			finish: () => host.root(async (context) => (await requireWriter(context)).finish(context), deadline()),
 			close: () => { socket.close(); return host.close(BACKGROUND_CONTEXT); },
 		};

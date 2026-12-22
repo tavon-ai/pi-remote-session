@@ -20,14 +20,19 @@ const entry = union([
 
 export type LocalEntry = Static<typeof entry>;
 
+const appendResult = union([
+	obj({ kind: lit("saved"), ids: arr(entryId) }),
+	obj({ kind: lit("conflict"), reason: oneOf("roam-running", "transcript-advanced") }),
+]);
+
 export const RemoteSession = remoteSessionPlugin.remote("writer", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId, conversation: ConversationKey },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
 	methods: {
 		begin: method(),
-		append: method(obj({ entries: arr(entry, { min: 1, max: 256 }) }), arr(entryId)),
+		append: method(obj({ entries: arr(entry, { min: 1, max: 256 }) }), appendResult),
 		finish: method(),
 	},
 	ticks: { configure: { gives: ["begin", "append", "finish"] } },

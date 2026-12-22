@@ -11,45 +11,83 @@ export default function remoteSession(pi: ExtensionAPI) {
 	// Never pass a Roam sign-in to the agent's local tool subprocesses.
 	delete process.env.PI_REMOTE_TOKEN;
 	let remote: Awaited<ReturnType<typeof connect>> | undefined;
+	let opening: Promise<Awaited<ReturnType<typeof connect>>> | undefined;
 	let written = 0;
-	let failed = false;
+	let failure: "unavailable" | "conflict" | "unconfirmed" | undefined;
+	const watch = new AbortController();
 	let syncing = false;
 	let flush: Promise<void> = Promise.resolve();
 	const ids = new Map<string, EntryId>();
 
-	pi.on("session_start", async (_event, ctx) => {
-		try {
-			if (url === undefined || host === undefined || token === undefined || ctx.sessionManager.getSessionFile() !== undefined) {
-				throw new Error("Launch with pi-remote-session. Reload and local persistence are not supported in remote mode.");
-			}
-			remote = await connect({ url, host, token, project, name: name || `CLI · ${basename(ctx.cwd)} · ${new Date().toISOString().slice(0, 16)}` });
-			ctx.ui.setStatus("remote-session", "Roam session ready · local tools");
-			ctx.ui.notify(`Roam session ${remote.session}. Wait until you quit Pi before prompting there.`, "info");
-		} catch (error) {
-			failed = true;
-			ctx.ui.notify(`Remote session unavailable: ${String(error)}`, "error");
-			process.stderr.write(`pi-remote-session: ${String(error)}\n`);
+	pi.on("session_start", (event, ctx) => {
+		if (url === undefined || host === undefined || token === undefined || ctx.sessionManager.getSessionFile() !== undefined || event.reason === "reload") {
+			failure = "unavailable";
+			const message = "Launch with pi-remote-session. Reload and local persistence are not supported in remote mode.";
+			ctx.ui.notify(message, "error");
+			process.stderr.write(`pi-remote-session: ${message}\n`);
 			ctx.shutdown();
+			return;
 		}
+		ctx.ui.setStatus("remote-session", "First prompt opens a Roam session · local tools");
 	});
-	pi.on("input", (event, ctx) => {
-		if (remote === undefined || failed || syncing) {
-			ctx.ui.notify(failed ? "Remote save not confirmed. No local transcript was written." : "Wait for Roam to finish saving.", "error");
+	pi.on("input", async (event, ctx) => {
+		if (failure !== undefined || url === undefined || host === undefined || token === undefined) {
+			ctx.ui.notify("Further local turns are blocked. No local transcript was written.", "error");
+			return { action: "handled" };
+		}
+		if (syncing || opening !== undefined) {
+			ctx.ui.notify("Wait for Roam to finish the current request.", "warning");
 			return { action: "handled" };
 		}
 		if (event.images?.length) {
 			ctx.ui.notify("Remote session pilot does not upload images.", "warning");
 			return { action: "handled" };
 		}
-		return { action: "continue" };
+		if (remote !== undefined) return { action: "continue" };
+
+		ctx.ui.setStatus("remote-session", "Opening Roam session…");
+		opening = connect({ url, host, token, project, name: name || `CLI · ${basename(ctx.cwd)} · ${new Date().toISOString().slice(0, 16)}` });
+		try {
+			remote = await opening;
+			ctx.ui.setStatus("remote-session", "Roam session ready · local tools");
+			ctx.ui.notify(`Roam session ${remote.session}. Wait until you quit Pi before prompting there.`, "info");
+			if (watch.signal.aborted) return { action: "handled" };
+			void remote.waitForRoamRun(watch.signal).then(
+				() => { if (!watch.signal.aborted) stopForConflict(ctx, "roam-running"); },
+				(error: unknown) => {
+					if (watch.signal.aborted || failure !== undefined) return;
+					failure = "unconfirmed";
+					ctx.abort();
+					ctx.ui.setStatus("remote-session", "Roam watch lost");
+					ctx.ui.notify(`Lost the Roam conversation watch: ${String(error)}`, "error");
+				},
+			);
+			return { action: "continue" };
+		} catch (error) {
+			failure = "unavailable";
+			ctx.ui.setStatus("remote-session", "Roam session unavailable");
+			ctx.ui.notify(`Remote session unavailable: ${String(error)}`, "error");
+			process.stderr.write(`pi-remote-session: ${String(error)}\n`);
+			return { action: "handled" };
+		} finally {
+			opening = undefined;
+		}
 	});
 	pi.on("session_before_switch", () => ({ cancel: true }));
 	pi.on("session_before_fork", () => ({ cancel: true }));
 	pi.on("session_before_tree", () => ({ cancel: true }));
+	pi.on("before_agent_start", (_event, ctx) => {
+		if (failure !== undefined) ctx.abort();
+	});
+	pi.on("tool_call", () => {
+		if (failure !== undefined) return { block: true, reason: "Local turn stopped: it can no longer save to Roam." };
+	});
 	pi.on("turn_end", (_event, ctx) => save(ctx));
 	pi.on("agent_settled", (_event, ctx) => save(ctx));
 	pi.on("session_compact", (_event, ctx) => save(ctx));
 	pi.on("session_shutdown", async (_event, ctx) => {
+		watch.abort();
+		await opening?.catch(() => undefined);
 		await save(ctx);
 		try {
 			await remote?.finish();
@@ -58,14 +96,25 @@ export default function remoteSession(pi: ExtensionAPI) {
 		} finally {
 			await remote?.close();
 		}
-		if (failed) process.stderr.write("pi-remote-session: some entries may be unsaved; no local transcript was written.\n");
+		if (failure === "unconfirmed") process.stderr.write("pi-remote-session: some entries may be unsaved; no local transcript was written.\n");
 	});
+
+	function stopForConflict(ctx: ExtensionContext, reason: "roam-running" | "transcript-advanced") {
+		if (failure !== undefined) return;
+		failure = "conflict";
+		ctx.abort();
+		const cause = reason === "roam-running" ? "Roam started a competing turn" : "Roam advanced the conversation";
+		const message = `${cause}. Local execution stopped; unsaved entries will not be imported and local tools may already have changed files.`;
+		ctx.ui.setStatus("remote-session", "Local turn stopped · Roam won");
+		ctx.ui.notify(message, "error");
+		process.stderr.write(`pi-remote-session: ${message}\n`);
+	}
 
 	function save(ctx: ExtensionContext): Promise<void> {
 		const connection = remote;
-		if (connection === undefined || failed) return flush;
+		if (connection === undefined || failure !== undefined) return flush;
 		flush = flush.then(async () => {
-			if (failed) return;
+			if (failure !== undefined) return;
 			const branch = ctx.sessionManager.getBranch();
 			if (branch.length === written) return;
 			syncing = true;
@@ -73,14 +122,21 @@ export default function remoteSession(pi: ExtensionAPI) {
 				while (written < branch.length) {
 					const batch = nextBatch(branch, written, ids);
 					if (batch.entries.length > 0) {
-						const saved = await connection.append(batch.entries.map(({ entry }) => entry));
-						batch.entries.forEach(({ id }, index) => ids.set(id, saved[index]!));
+						const result = await connection.append(batch.entries.map(({ entry }) => entry));
+						if (result.kind === "conflict") {
+							stopForConflict(ctx, result.reason);
+							return;
+						}
+						if (failure !== undefined) return;
+						batch.entries.forEach(({ id }, index) => ids.set(id, result.ids[index]!));
 					}
 					written = batch.end;
 				}
 				ctx.ui.setStatus("remote-session", "Saved on Roam · local tools");
 			} catch (error) {
-				failed = true;
+				if (failure !== undefined) return;
+				failure = "unconfirmed";
+				ctx.abort();
 				ctx.ui.setStatus("remote-session", "Roam save not confirmed");
 				ctx.ui.notify(`Could not confirm Roam save: ${String(error)}`, "error");
 			} finally {

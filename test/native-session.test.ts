@@ -17,7 +17,7 @@ import {
 import type { ConversationView } from "@earendil-works/pi-roam/v1/worker";
 import { LocalParked, LocalProgress, Progress } from "./fixture/contract.ts";
 
-it("Chord publishes local progress but a conversation-owned task does not hold browser sends", async (t) => {
+it("a passive first prompt and a conversation-owned task do not hold browser sends", async (t) => {
 	const fixture = fileURLToPath(new URL("./fixture/", import.meta.url));
 	const server = await testServer({ plugins: [TEST_MODEL_PROVIDER, fixture] }, context);
 	t.after(() => server.close(context));
@@ -43,6 +43,7 @@ it("Chord publishes local progress but a conversation-owned task does not hold b
 	const task = await terminal.root(async (ctx) => {
 		const progress = withTicks(await ctx.get(Progress, params), "send");
 		assert.ok(progress);
+		assert.deepEqual(await progress.writePrompt({ text: "Run the first prompt on my CLI" }, ctx), { done: true, busy: false });
 		await progress.publish({ text: "Local tool still running" }, ctx);
 		return progress.park({}, ctx);
 	}, context);
@@ -53,9 +54,15 @@ it("Chord publishes local progress but a conversation-owned task does not hold b
 		await until(feed.view, (raw) => {
 			// The Roam feed exposes Durable's view as an opaque wire value at this boundary.
 			const view = raw as ConversationView | null;
-			return (view?.entries.some((entry) => LocalProgress.is(entry)) ?? false)
-				&& (view?.entries.some((entry) => LocalParked.is(entry)) ?? false);
-		}, within("published progress and parked task", ctx));
+			if (view === null) return false;
+			const hasPrompt = view.entries.some((entry) => {
+				const message = entry.model?.[0];
+				if (message?.role !== "user") return false;
+				return typeof message.content === "string" ? message.content === "Run the first prompt on my CLI"
+					: message.content.some((part) => part.type === "text" && part.text === "Run the first prompt on my CLI");
+			});
+			return hasPrompt && view.entries.some((entry) => LocalProgress.is(entry)) && view.entries.some((entry) => LocalParked.is(entry));
+		}, within("passive prompt, progress and parked task", ctx));
 		await feed.submit({ parts: ["From the browser"], requestId: "browser-1", whenBusy: "followUp" }, ctx);
 		await until(feed.view, (raw) => {
 			const view = raw as ConversationView | null;
