@@ -18,7 +18,7 @@ const options = parseArgs({ options: {
 } }).values;
 
 if (options.help) {
-	console.log("pi-remote-session [--ssh [user@]host] [--project workspace-id] [--name title] [--local-port port]\nSet the SSH destination with --ssh or PI_REMOTE_SSH. The flag takes precedence.\nEach launch uses a private socket unless --local-port is set.");
+	console.log("pir [--ssh [user@]host] [--project workspace-id] [--name title] [--local-port port]\nSet the SSH destination with --ssh or PI_REMOTE_SSH. The flag takes precedence.\nEach launch uses a private socket unless --local-port is set.");
 } else {
 	try {
 		process.exitCode = await launch();

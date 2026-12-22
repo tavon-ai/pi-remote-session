@@ -6,7 +6,7 @@ The plugin does not reserve a place in Roam’s turn queue. If Roam starts a com
 
 ## Install the worker plugin
 
-Use the worker plugin from the same checkout as the CLI. The resume command requires the updated writer contract.
+Use the worker bundled with your installed `@tavon-ai/pir` package (`$(npm root -g)/@tavon-ai/pir/roam` after a global npm install), or use `roam/` from the same checkout if you installed from source. Update the CLI and worker together; the resume command requires the matching writer contract.
 
 1. On the Roam server, stage a copy of this `roam/` directory and run `~/.local/bin/pi-roam plugin check <staged-directory>`. Do not install `test/fixture/`.
 2. Copy the checked directory into one of the plugin directories reported by `~/.local/bin/pi-roam paths --json`. Run `~/.local/bin/pi-roam apply` and verify `tavon.remote-session` is `loaded` in `~/.local/bin/pi-roam plugin list --json`. If an update reports `needs_install` after a package metadata change, follow your deployment’s procedure for restarting Roam and check again.

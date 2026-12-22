@@ -1,27 +1,28 @@
-# pi-remote-session
+# pir — Pi Remote Session
 
 ## Idea
 
-I want to work in my local terminal, keep the session history in [Roam](https://pi.dev/roam), and pick up the same conversation in the browser. My terminal Pi should still use my local tools, files, and model configuration. Only the transcript should sync—not my checkout or execution environment.
+I want to use my beloved local Pi but keep the session history in [Roam](https://pi.dev/roam). My terminal Pi should still use my local tools, files, and model configuration. Only the transcript should sync—not my checkout or execution environment.
 
 The idea: **the CLI uses a native Roam session instead of a local transcript.** The first prompt creates the session in Roam, then stock Pi runs the turn locally and saves its transcript as it goes. You can watch in Roam and continue there after quitting the CLI. Turns started in Roam use Roam’s own tools and files. Plain `pi` is unchanged.
 
 ## Getting started
 
-You need Node 26.15.1 or later, stock `pi` on your `PATH`, and SSH key access as the owner of a Roam server. Install the [`tavon.remote-session` plugin](roam/README.md#install-the-worker-plugin) on that server first. It saves turns the CLI already ran without running them again. See the [plugin guide](roam/README.md) for server setup and sign-in details.
+You need Node 26.15.1 or later and SSH key access as the owner of a Roam server.
 
-From a checkout of this repository:
+1. **Install [stock Pi](https://pi.dev/)** and make sure `pi` is on your `PATH`. `pir` launches your existing Pi with an extension; it does not install or replace Pi.
+2. **Install `pir` on your computer:**
 
-```sh
-npm ci --ignore-scripts
-npm link --ignore-scripts
-```
+   ```sh
+   npm install -g @tavon-ai/pir
+   ```
 
-Then, from your project directory, replace the example SSH destination with your own:
+3. **Install the bundled [worker plugin](roam/README.md#install-the-worker-plugin) on your Roam server.** Use the `roam/` directory from your installed package (`$(npm root -g)/@tavon-ai/pir/roam`) so the CLI and worker match. The npm install does not touch your server.
+4. **Run `pir` from your local project directory**, replacing the example SSH destination with your own:
 
-```sh
-pi-remote-session --ssh alice@roam.example.com
-```
+   ```sh
+   pir --ssh alice@roam.example.com
+   ```
 
 To omit the flag in future launches, add `export PI_REMOTE_SSH=alice@roam.example.com` to your shell configuration. `--ssh` overrides it. There is no built-in hostname. You can launch several terminal sessions at once: each uses its own private SSH tunnel socket by default.
 
@@ -33,7 +34,7 @@ Pi shows **View in Roam** with the full browser URL; type `/roam` to see it agai
 
 ## Resume a Roam session in the CLI
 
-Open a fresh `pi-remote-session` window connected to the same Roam server. Before sending a prompt, run `/roam-resume` to browse sessions across projects, most recently active first. Use the arrow keys to choose a session, Enter to open it, or Esc to cancel. To skip the picker, run `/roam-resume <session-id-or-url>` with the session's workspace ID or a link from **Copy link** or `/roam`. Run the CLI from the local directory where you want its tools to work; it does not switch directories to match Roam.
+Open a fresh `pir` window connected to the same Roam server. Before sending a prompt, run `/roam-resume` to browse sessions across projects, most recently active first. Use the arrow keys to choose a session, Enter to open it, or Esc to cancel. To skip the picker, run `/roam-resume <session-id-or-url>` with the session's workspace ID or a link from **Copy link** or `/roam`. Run the CLI from the local directory where you want its tools to work; it does not switch directories to match Roam.
 
 The picker shows the last-used local checkout and Git branch when available. It starts with the directory name and adds parent directories only when needed to distinguish paths. Outside Git it shows the local directory instead. A `⚠` marks sessions last used in a different directory. If you resume one interactively, Pi shows both paths and asks before opening the session. A branch change alone does not prompt, and Pi never switches directories or branches.
 

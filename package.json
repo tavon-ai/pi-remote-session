@@ -1,9 +1,12 @@
 {
-  "name": "pi-remote-session",
-  "version": "0.0.0",
-  "private": true,
+  "name": "@tavon-ai/pir",
+  "version": "0.1.0",
+  "description": "Run Pi locally and sync session transcripts to Roam.",
   "type": "module",
-  "bin": { "pi-remote-session": "./bin/pi-remote-session.js" },
+  "repository": { "type": "git", "url": "git+https://github.com/tavon-ai/pi-remote-session.git" },
+  "publishConfig": { "access": "public" },
+  "files": ["bin/", "cli/", "roam/", "BLOCKERS.md", "DURABLE-FEATURE-REQUEST.md"],
+  "bin": { "pir": "bin/pi-remote-session.js", "pi-remote-session": "bin/pi-remote-session.js" },
   "engines": { "node": ">=26.15.1" },
   "scripts": {
     "check": "tsc --noEmit",
