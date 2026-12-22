@@ -1,0 +1,6 @@
+{
+  "name": "tavon.remote-session-probe",
+  "version": "0.0.0",
+  "title": "Remote session probe",
+  "description": "Test fixture for the native Roam session boundary. Do not install on a live Pi."
+}
