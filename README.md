@@ -24,25 +24,15 @@ You need Node 26.15.1 or later and SSH key access as the owner of a Roam server.
    pir --ssh alice@roam.example.com
    ```
 
-To omit the flag in future launches, add `export PI_REMOTE_SSH=alice@roam.example.com` to your shell configuration. `--ssh` overrides it. There is no built-in hostname. You can launch several terminal sessions at once: each uses its own private SSH tunnel socket by default.
+To launch without `--ssh`, set `PI_REMOTE_SSH` in your shell configuration.
 
-Send a prompt to create the session. Like sessions started in the Roam UI, it inherits the workspace’s sharing default (shared with people who already have access, unless the default is set to Private).
-
-Pi shows **View in Roam** with the full browser URL; type `/roam` to see it again. Click the URL (your terminal may require a modifier key), or copy it if your terminal does not support hyperlinks. The link does not sign you in or grant access. If Roam has no public address (a configured hostname or Radius address), look for `<directory> · YYYY-MM-DD HH:mm` (UTC) in Roam’s session list instead. Use `--name` if you want a custom title.
-
-**Saved on Roam** means the transcript commit succeeded. Quit the terminal Pi before sending a prompt from Roam; you can then continue in that same session.
+Send a prompt to create a session with the workspace’s default sharing settings. Open **View in Roam** (or run `/roam` to see the link again). Wait for **Saved on Roam**, then quit `pir` before continuing in the browser.
 
 ## Resume a Roam session in the CLI
 
-Open a fresh `pir` window connected to the same Roam server. Before sending a prompt, run `/roam-resume` to browse sessions across projects, most recently active first. Use the arrow keys to choose a session, Enter to open it, or Esc to cancel. To skip the picker, run `/roam-resume <session-id-or-url>` with the session's workspace ID or a link from **Copy link** or `/roam`. Run the CLI from the local directory where you want its tools to work; it does not switch directories to match Roam.
+Start `pir` from the directory where you want your tools to run, connected to the same server. Before sending a prompt, run `/roam-resume` to pick an idle session, or `/roam-resume <session-id-or-url>` to open it directly.
 
-The picker shows the last-used local checkout and Git branch when available. It starts with the directory name and adds parent directories only when needed to distinguish paths. Outside Git it shows the local directory instead. A `⚠` marks sessions last used in a different directory. If you resume one interactively, Pi shows both paths and asks before opening the session. A branch change alone does not prompt, and Pi never switches directories or branches.
-
-These hints are updated after a local turn saves to Roam. They’re stored only on this machine, under `${XDG_STATE_HOME:-$HOME/.local/state}/pi-remote-session/sessions/`, and are specific to the SSH destination you used. Sessions without a hint still work normally.
-
-Pi loads the conversation history Roam would use for its next turn, including any compaction summary, into memory. It does not replay old tools, load earlier compacted-away history, or create a local transcript. New turns use your local model and tools and save to the same Roam conversation.
-
-Update the [`tavon.remote-session` worker plugin](roam/README.md#install-the-worker-plugin) along with the CLI. Resume requires the conversation to be idle with no queued turns or open CLI import. Quit the old CLI cleanly before resuming; recovering an import left open after a crash is not supported.
+See the [usage guide](USAGE.md) for launch options, finding sessions without a browser link, and how resume works.
 
 ## Pilot and open questions
 
@@ -50,4 +40,4 @@ Update the [`tavon.remote-session` worker plugin](roam/README.md#install-the-wor
 
 The main [Durable / Chord feature request](DURABLE-FEATURE-REQUEST.md) is to admit a turn through Durable’s existing queue, then let an external CLI execute it locally. Roam would expose that operation over Chord. A browser prompt could then wait behind the local turn instead of racing it. The open question is whether a supported delegation API already exists or Durable needs to add one.
 
-If you don't resume, the first prompt creates a new Roam session. Reconnecting after an unconfirmed save, sign-in for invited collaborators, and image import are not supported. See [blockers and review notes](BLOCKERS.md).
+Reconnecting after an unconfirmed save, sign-in for invited collaborators, and image import are not supported. See [blockers and review notes](BLOCKERS.md).
