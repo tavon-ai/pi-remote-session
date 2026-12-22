@@ -2,7 +2,7 @@
 import { createConnection } from "node:net";
 import { createHost, webSocketLink } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import { checkValue, type Ctx, PI_WORKSPACE, type PiRoamPrincipal, sessionOf, until, withTicks, Workspace, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { checkValue, type Ctx, PI_WORKSPACE, type PiRoamPrincipal, PublicBase, sessionOf, until, withTicks, Workspace, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ConversationView } from "@earendil-works/pi-roam/v1/worker";
 import { AgentConversation, ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import WebSocket from "ws";
@@ -39,6 +39,15 @@ export async function connect(options: Options) {
 		await host.root(async (context) => (await requireWriter(context)).begin(context), deadline());
 		return {
 			session,
+			browserUrl: (signal: AbortSignal) => host.root(async (context) => {
+				const { base } = await context.get(PublicBase, {});
+				const publicBase = await until(base, () => true, context);
+				if (publicBase === null) return null;
+				// Keep the Radius path prefix. Normalize the server-supplied URL before rendering terminal text.
+				const url = new URL(`${publicBase}/at/w/${encodeURIComponent(session)}`);
+				if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Roam did not return a web address");
+				return url.href;
+			}, withAbortSignal(AbortSignal.any([signal, AbortSignal.timeout(5_000)]), BACKGROUND_CONTEXT)),
 			append: (entries: LocalEntry[]) => host.root(async (context) => (await requireWriter(context)).append({ entries }, context), deadline()),
 			waitForRoamRun: (signal: AbortSignal) => host.root(async (context) => {
 				const feed = withTicks(await context.get(AgentConversation, { session, conversation: ROOT_MAIN }), "read");

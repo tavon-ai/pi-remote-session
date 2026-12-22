@@ -1,0 +1,6 @@
+{
+	"name": "tavon.test-public-base",
+	"title": "Test public base",
+	"version": "0.0.0",
+	"description": "Supplies a public browser address to a disposable Roam server."
+}

@@ -2,6 +2,7 @@
 import { basename } from "node:path";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { EntryId } from "@earendil-works/pi-roam/v1/worker";
+import { hyperlink } from "@earendil-works/pi-tui";
 import { connect } from "./chord.ts";
 import { toLocalEntry } from "./transcript.ts";
 import type { LocalEntry } from "../roam/contract.ts";
@@ -19,6 +20,10 @@ export default function remoteSession(pi: ExtensionAPI) {
 	let flush: Promise<void> = Promise.resolve();
 	const ids = new Map<string, EntryId>();
 
+	pi.registerCommand("roam", {
+		description: "Show the browser link to this Roam session",
+		handler: async (_args, ctx) => showLink(ctx),
+	});
 	pi.on("session_start", (event, ctx) => {
 		if (url === undefined || host === undefined || token === undefined || ctx.sessionManager.getSessionFile() !== undefined || event.reason === "reload") {
 			failure = "unavailable";
@@ -50,8 +55,9 @@ export default function remoteSession(pi: ExtensionAPI) {
 		try {
 			remote = await opening;
 			ctx.ui.setStatus("remote-session", "Roam session ready · local tools");
-			ctx.ui.notify(`Roam session ${remote.session}. Wait until you quit Pi before prompting there.`, "info");
 			if (watch.signal.aborted) return { action: "handled" };
+			ctx.ui.notify("Wait until you quit Pi before prompting in Roam.", "warning");
+			if (ctx.hasUI) void showLink(ctx);
 			void remote.waitForRoamRun(watch.signal).then(
 				() => { if (!watch.signal.aborted) stopForConflict(ctx, "roam-running"); },
 				(error: unknown) => {
@@ -98,6 +104,21 @@ export default function remoteSession(pi: ExtensionAPI) {
 		}
 		if (failure === "unconfirmed") process.stderr.write("pi-remote-session: some entries may be unsaved; no local transcript was written.\n");
 	});
+
+	async function showLink(ctx: ExtensionContext) {
+		if (remote === undefined) {
+			ctx.ui.notify("No Roam session attached. Send a prompt to create one.", "info");
+			return;
+		}
+		try {
+			const url = await remote.browserUrl(watch.signal);
+			if (watch.signal.aborted) return;
+			if (url === null) ctx.ui.notify("No browser link: Roam has no public address configured.", "warning");
+			else ctx.ui.notify(`View in Roam:\n${ctx.mode === "tui" ? hyperlink(url, url) : url}`, "info");
+		} catch {
+			if (!watch.signal.aborted) ctx.ui.notify("Could not look up the Roam link. Try /roam again.", "warning");
+		}
+	}
 
 	function stopForConflict(ctx: ExtensionContext, reason: "roam-running" | "transcript-advanced") {
 		if (failure !== undefined) return;
