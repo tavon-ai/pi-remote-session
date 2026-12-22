@@ -1,6 +1,7 @@
-// The test-only Chord method used to publish an external progress entry.
-import { method, obj, plugin, Session, SessionId, str } from "@earendil-works/pi-roam/v1";
+// The test-only Chord contract for publishing progress and driving a parked task.
+import { int, method, obj, oneOf, plugin, Session, SessionId, str } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { TaskId } from "@earendil-works/pi-roam/v1/worker";
 
 const probe = plugin("tavon.remote-session-probe");
 
@@ -9,8 +10,14 @@ export const Progress = probe.remote("progress", {
 	params: { session: SessionId, conversation: ConversationKey },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
-	methods: { publish: method(obj({ text: str({ min: 1, max: 256 }) })) },
-	ticks: { send: { gives: ["publish"] } },
+	methods: {
+		publish: method(obj({ text: str({ min: 1, max: 256 }) })),
+		park: method(obj({}), int<TaskId>({ min: 1 })),
+		finish: method(obj({ task: int<TaskId>({ min: 1 }) }), oneOf("delivered", "not_delivered")),
+	},
+	ticks: { send: { gives: ["publish", "park", "finish"] } },
 });
 
 export const LocalProgress = probe.entry<{ text: string }>("local-progress");
+
+export const LocalParked = probe.entry<null>("local-parked");

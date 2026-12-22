@@ -8,7 +8,7 @@ Run stock `pi` locally and store the session in a native Pi Roam conversation in
 
 The test uses released Pi Roam 1.11.0, a native session, and two authenticated Chord clients. A worker facet appends a local-progress entry through Durable. It awaits the commit before returning, so the terminal's acknowledgment is the normal Chord method result. The second client observes the entry through Roam's native `AgentConversation.view`. There is no separate acknowledgment or transport protocol.
 
-That commit does **not** make the conversation busy. When the second client sends a follow-up while the simulated local work is still in progress, Roam starts its own model run immediately. This is the current blocker for running local Pi and accepting normal Roam sends in the same session. A progress entry, a private document, or a permission change is not a reservation in Durable's native run queue.
+That commit does **not** make the conversation busy, even if a native task owned by the conversation is parked waiting for the local tool to finish. A second client's follow-up starts its own Roam model run. See [blockers and review notes](BLOCKERS.md) for the reproduction on exe.dev and the upstream API question.
 
 ## Next implementation decision
 
